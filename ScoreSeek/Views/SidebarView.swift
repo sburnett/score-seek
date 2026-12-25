@@ -381,23 +381,10 @@ struct SidebarView: View {
                 .fill(isActive ? Color.accentColor : Color.clear)
                 .frame(width: 6, height: 6)
 
-            Text(marker.label)
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(
-                    Capsule()
-                        .fill(isActive ? Color.accentColor : (timestamp != nil ? Color.primary.opacity(0.08) : Color.clear))
-                )
-                .overlay(
-                    Capsule()
-                        .strokeBorder(
-                            timestamp != nil ? Color.accentColor.opacity(isActive ? 1 : 0.45) : Color.secondary.opacity(0.45),
-                            style: timestamp != nil ? StrokeStyle(lineWidth: 1) : StrokeStyle(lineWidth: 1, dash: [3, 2])
-                        )
-                )
-                .foregroundStyle(isActive ? .white : (timestamp != nil ? .primary : .secondary))
-                .lineLimit(1)
+            MarkerLabelView(
+                label: marker.label,
+                appearance: MarkerAppearance(isMapped: timestamp != nil, isActive: isActive)
+            )
 
             Text("p.\(marker.pageIndex + 1)")
                 .font(.caption2.monospacedDigit())

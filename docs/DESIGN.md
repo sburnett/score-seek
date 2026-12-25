@@ -125,7 +125,7 @@ A lightweight **Manage Recordings** popover/sheet allows renaming recordings, ad
 - Located in the left sidebar (with a quick search/filter field for rehearsal marks).
 - **Ordering**: Always ordered by **score position** (`pageIndex` ascending, then top-to-bottom `y`, then left-to-right `x`). This guarantees a consistent order even when one recording splits a symphony into four movement tracks and another recording is a single continuous video.
 - **Optional User-Defined Sections**: Users may optionally create score-level **Sections** (e.g., `"I. Allegro con brio"`, `"II. Marcia funebre"`) and assign markers to them. Sections act as collapsible headers in the sidebar.
-- **Row Display**: Shows marker label, page number (`p.12`), active-recording track badge (shown when the active recording has multiple tracks, e.g., `T2`), and formatted timestamp (`04:18`)—or a dimmed `Unmapped` indicator.
+- **Row Display**: Shows marker label (in a rectangle with the same colors and border style as the marker on the score), page number (`p.12`), active-recording track badge (shown when the active recording has multiple tracks, e.g., `T2`), and formatted timestamp (`04:18`)—or a dimmed `Unmapped` indicator.
 - **Selection Behavior**: Clicking a row scrolls/turns the PDF to center the marker (with a brief visual highlight pulse) **and** seeks audio to the marker's timestamp if mapped in the active recording (preserving play/pause state).
 
 ### 2.6 Playback, Auto-Follow & Recording Switching
@@ -544,12 +544,14 @@ score-seek/
 │   ├── PDF/
 │   │   ├── PDFScoreView.swift          # NSViewRepresentable wrapper
 │   │   ├── ScorePDFView.swift          # Custom PDFView (marker drawing, display modes)
+│   │   ├── MarkerAppearance.swift      # Marker colors and borders, shared by score and sidebar
 │   │   ├── MarkerOverlayView.swift     # Visible-page marker rectangles, drag, pulse
 │   │   └── MarkerPopoverView.swift     # Inline naming & inspector popover
 │   ├── Session/
 │   │   └── ScoreSessionController.swift # Active marker, auto-follow, recording switch
 │   └── Views/
 │       ├── MainWindowView.swift
+│       ├── MarkerLabelView.swift       # Marker label rectangle in the sidebar
 │       ├── SidebarView.swift           # Marker List + Score Library toggle
 │       ├── PlaybackBarView.swift       # Native compact playback controls
 │       ├── YouTubeDrawerView.swift     # Toggleable YTM web drawer + action bar

@@ -99,7 +99,7 @@ final class MarkerOverlayView: NSView {
 
             markerView.configure(
                 accessibilityLabel: item.marker.label,
-                style: item.isActive ? .active : (item.isMapped ? .mapped : .unmapped),
+                style: MarkerAppearance(isMapped: item.isMapped, isActive: item.isActive),
                 isAddMarkerMode: isAddMarkerMode,
                 tooltip: item.tooltip
             )
@@ -228,13 +228,6 @@ struct MarkerEdges: OptionSet {
 
 /// Translucent rectangle drawn over the score. It has no text, so whatever is printed underneath stays readable.
 final class MarkerRegionView: NSView {
-    enum VisualStyle: Equatable {
-        case mapped
-        case active
-        case unmapped
-        case draft
-    }
-
     let markerID: UUID?
 
     var onLeftClick: ((UUID, Bool, Bool, Bool, NSView) -> Void)?
@@ -244,7 +237,7 @@ final class MarkerRegionView: NSView {
     var onContextMenuRequested: ((UUID, NSView) -> NSMenu?)?
     var canBind: (() -> Bool)?
 
-    private var style: VisualStyle = .mapped
+    private var style: MarkerAppearance = .mapped
     private var isMapped: Bool { style == .mapped || style == .active }
     private var isAddMarkerMode: Bool = false
 
@@ -269,7 +262,7 @@ final class MarkerRegionView: NSView {
 
     func configure(
         accessibilityLabel: String,
-        style: VisualStyle,
+        style: MarkerAppearance,
         isAddMarkerMode: Bool,
         tooltip: String
     ) {
@@ -322,44 +315,17 @@ final class MarkerRegionView: NSView {
         super.draw(dirtyRect)
 
         // Pages are white even in dark mode, so these colors don't follow the window's appearance.
-        let fillColor: NSColor
-        let borderColor: NSColor
-        let lineWidth: CGFloat
-        var isDashed = false
-
-        switch style {
-        case .active:
-            fillColor = NSColor.controlAccentColor.withAlphaComponent(0.38)
-            borderColor = NSColor.controlAccentColor
-            lineWidth = 2.5
-        case .mapped:
-            fillColor = NSColor.controlAccentColor.withAlphaComponent(0.16)
-            borderColor = NSColor.controlAccentColor.withAlphaComponent(0.6)
-            lineWidth = 1.0
-        case .unmapped:
-            // Orange stands out from grayscale scores and from the default blue accent, including with
-            // red/green color blindness. The dashes keep it distinct from similar accent colors.
-            fillColor = NSColor.systemOrange.withAlphaComponent(0.22)
-            borderColor = NSColor.systemOrange
-            lineWidth = 1.5
-            isDashed = true
-        case .draft:
-            fillColor = NSColor.controlAccentColor.withAlphaComponent(0.2)
-            borderColor = NSColor.controlAccentColor
-            lineWidth = 1.5
-            isDashed = true
-        }
-
+        let lineWidth = style.lineWidth
         let rect = bounds.insetBy(dx: lineWidth / 2, dy: lineWidth / 2)
-        let radius = min(3, rect.width / 4, rect.height / 4)
+        let radius = min(MarkerAppearance.cornerRadius, rect.width / 4, rect.height / 4)
         let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
-        fillColor.setFill()
+        style.fillColor.setFill()
         path.fill()
 
-        borderColor.setStroke()
+        style.borderColor.setStroke()
         path.lineWidth = lineWidth
-        if isDashed {
-            let pattern: [CGFloat] = [3.5, 2.5]
+        if style.isDashed {
+            let pattern = MarkerAppearance.dashPattern
             path.setLineDash(pattern, count: pattern.count, phase: 0)
         }
         path.stroke()
