@@ -11,20 +11,27 @@ final class ScorePDFView: PDFView {
     var isAddMarkerMode: Bool = false {
         didSet {
             if oldValue != isAddMarkerMode {
-                window?.invalidateCursorRects(for: self)
                 repositionOverlay()
+                refreshCursor()
             }
         }
     }
 
-    var onCanvasClickToPlace: ((Int, Double, Double) -> Void)?
+    /// Called on mouse-down, so the audio time can be captured before the user spends time drawing.
+    /// The returned closure is called with the finished region on mouse-up.
+    var onBeginPlacement: (() -> (MarkerRegion) -> Void)?
 
     private var currentItems: [MarkerDisplayItem] = []
-    private var currentDraft: DraftMarkerPlacement?
+    private var currentDraft: MarkerRegion?
+    /// The rectangle being drawn. Kept apart from `currentDraft`, which SwiftUI resets during playback.
+    private var regionBeingDrawn: MarkerRegion?
     private var overlayObservers: [NSObjectProtocol] = []
     private weak var observedScrollClipView: NSClipView?
     private var activePopover: NSPopover?
     private var popoverDelegate: PopoverCloseDelegate?
+    private var cursorTrackingArea: NSTrackingArea?
+    private var modifierMonitor: Any?
+    private var isShowingOwnCursor = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -37,6 +44,7 @@ final class ScorePDFView: PDFView {
     }
 
     deinit {
+        if let modifierMonitor { NSEvent.removeMonitor(modifierMonitor) }
         removeOverlayObservers()
     }
 
@@ -64,54 +72,211 @@ final class ScorePDFView: PDFView {
         repositionOverlay()
     }
 
-    override func resetCursorRects() {
-        super.resetCursorRects()
-        if isAddMarkerMode {
-            addCursorRect(bounds, cursor: .crosshair)
+    // MARK: - Cursor
+
+    // PDFKit picks a cursor on every mouse move, which overrides cursor rects set by the markers.
+    // Every path that could change the cursor therefore goes through `applyCursor`.
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let modifierMonitor { NSEvent.removeMonitor(modifierMonitor) }
+        modifierMonitor = nil
+        guard window != nil else { return }
+        // Pressing Option changes what a drag does, even when the mouse is still.
+        modifierMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            self?.refreshCursor(optionHeld: event.modifierFlags.contains(.option))
+            return event
         }
     }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let cursorTrackingArea { removeTrackingArea(cursorTrackingArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+            owner: self
+        )
+        addTrackingArea(area)
+        cursorTrackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        applyCursor(atWindowPoint: event.locationInWindow, optionHeld: event.modifierFlags.contains(.option))
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        super.cursorUpdate(with: event)
+        applyCursor(atWindowPoint: event.locationInWindow, optionHeld: event.modifierFlags.contains(.option))
+    }
+
+    override func setCursorFor(_ area: PDFAreaOfInterest) {
+        if let window,
+           let cursor = cursor(
+               atWindowPoint: window.mouseLocationOutsideOfEventStream,
+               optionHeld: NSEvent.modifierFlags.contains(.option)
+           ) {
+            cursor.set()
+            isShowingOwnCursor = true
+        } else {
+            super.setCursorFor(area)
+        }
+    }
+
+    /// The cursor for markers and drawing, or `nil` where PDFKit should choose.
+    func cursor(atWindowPoint windowPoint: CGPoint, optionHeld: Bool) -> NSCursor? {
+        // Ignore the mouse while it is over something covering the PDF.
+        guard let frameView = window?.contentView?.superview,
+              let hit = frameView.hitTest(frameView.convert(windowPoint, from: nil)),
+              hit.isDescendant(of: self)
+        else { return nil }
+
+        if let marker = markerOverlay.markerView(at: markerOverlay.convert(windowPoint, from: nil)) {
+            return marker.cursor(at: marker.convert(windowPoint, from: nil), optionHeld: optionHeld)
+        }
+        let canDraw = isAddMarkerMode || optionHeld
+        return canDraw && page(for: convert(windowPoint, from: nil), nearest: false) != nil ? .crosshair : nil
+    }
+
+    private func applyCursor(atWindowPoint windowPoint: CGPoint, optionHeld: Bool) {
+        if let cursor = cursor(atWindowPoint: windowPoint, optionHeld: optionHeld) {
+            cursor.set()
+            isShowingOwnCursor = true
+        } else if isShowingOwnCursor {
+            isShowingOwnCursor = false
+            super.setCursorFor(areaOfInterest(for: convert(windowPoint, from: nil)))
+        }
+    }
+
+    private func refreshCursor(optionHeld: Bool = NSEvent.modifierFlags.contains(.option)) {
+        // A held button means a drag is under way, which sets its own cursor.
+        guard let window, window.isKeyWindow, NSEvent.pressedMouseButtons == 0 else { return }
+        let point = window.mouseLocationOutsideOfEventStream
+        guard bounds.contains(convert(point, from: nil)) else { return }
+        applyCursor(atWindowPoint: point, optionHeld: optionHeld)
+    }
+
+    // MARK: - Placement
+
     override func mouseDown(with event: NSEvent) {
         let wantsPlacement = isAddMarkerMode || event.modifierFlags.contains(.option)
+        let viewPoint = convert(event.locationInWindow, from: nil)
         if wantsPlacement,
            let document,
-           let page = self.page(for: convert(event.locationInWindow, from: nil), nearest: false) {
-            let viewPoint = convert(event.locationInWindow, from: nil)
+           let page = self.page(for: viewPoint, nearest: false) {
             let pageIndex = document.index(for: page)
             if pageIndex != NSNotFound {
-                let pdfPoint = convert(viewPoint, to: page)
-                let (nx, ny) = CoordinateMath.normalizedPoint(from: pdfPoint, on: page)
-                onCanvasClickToPlace?(pageIndex, nx, ny)
+                trackPlacement(from: event, on: page, pageIndex: pageIndex)
                 return
             }
         }
         super.mouseDown(with: event)
     }
 
+    /// Follows the mouse until it is released. Runs its own event loop because PDFKit's subviews
+    /// can otherwise take the drag events for text selection.
+    private func trackPlacement(from event: NSEvent, on page: PDFPage, pageIndex: Int) {
+        guard let window else { return }
+        let finish = onBeginPlacement?()
+        let startInWindow = event.locationInWindow
+        let startOnPage = convert(convert(startInWindow, from: nil), to: page)
+        var isDrawing = false
+        var region = clickRegion(at: startOnPage, on: page, pageIndex: pageIndex)
+
+        defer {
+            regionBeingDrawn = nil
+            repositionOverlay()
+        }
+
+        while let next = window.nextEvent(
+            matching: [.leftMouseDragged, .leftMouseUp],
+            until: .distantFuture,
+            inMode: .eventTracking,
+            dequeue: true
+        ) {
+            let location = next.locationInWindow
+            if hypot(location.x - startInWindow.x, location.y - startInWindow.y) > 4 {
+                isDrawing = true
+            }
+            if isDrawing {
+                region = drawnRegion(
+                    from: startOnPage,
+                    to: convert(convert(location, from: nil), to: page),
+                    on: page,
+                    pageIndex: pageIndex
+                )
+                regionBeingDrawn = region
+                repositionOverlay()
+            }
+            if next.type == .leftMouseUp { break }
+        }
+
+        if let region {
+            finish?(region)
+        }
+    }
+
+    private func clickRegion(at point: CGPoint, on page: PDFPage, pageIndex: Int) -> MarkerRegion? {
+        let rect = CoordinateMath.rect(centeredAt: point, size: CoordinateMath.defaultMarkerSize)
+        return region(from: CoordinateMath.shifted(rect, inside: page.bounds(for: .cropBox)), on: page, pageIndex: pageIndex)
+    }
+
+    private func drawnRegion(from start: CGPoint, to end: CGPoint, on page: PDFPage, pageIndex: Int) -> MarkerRegion? {
+        let cropBox = page.bounds(for: .cropBox)
+        let drawn = CGRect(x: start.x, y: start.y, width: end.x - start.x, height: end.y - start.y).standardized
+        let visible = drawn.intersection(cropBox)
+        guard !visible.isNull else { return nil }
+        let size = CGSize(
+            width: max(visible.width, CoordinateMath.minimumMarkerSide),
+            height: max(visible.height, CoordinateMath.minimumMarkerSide)
+        )
+        let padded = CoordinateMath.rect(centeredAt: CGPoint(x: visible.midX, y: visible.midY), size: size)
+        return region(from: CoordinateMath.shifted(padded, inside: cropBox), on: page, pageIndex: pageIndex)
+    }
+
+    private func region(from pageRect: CGRect, on page: PDFPage, pageIndex: Int) -> MarkerRegion? {
+        CoordinateMath.normalizedRect(from: pageRect, in: page.bounds(for: .cropBox)).map {
+            MarkerRegion(pageIndex: pageIndex, normalizedX: $0.x, normalizedY: $0.y, size: $0.size)
+        }
+    }
+
+    /// Text printed inside `region`, if the PDF has any that would make a sensible label.
+    func labelText(in region: MarkerRegion) -> String? {
+        guard let page = document?.page(at: region.pageIndex) else { return nil }
+        let rect = CoordinateMath.pdfRect(
+            centerX: region.normalizedX,
+            centerY: region.normalizedY,
+            size: region.size,
+            in: page.bounds(for: .cropBox)
+        )
+        return ScoreTextLabel.label(from: page.selection(for: rect)?.string)
+    }
+
     // MARK: - Overlay Synchronization
 
-    func updateMarkers(_ items: [MarkerDisplayItem], draft: DraftMarkerPlacement?) {
+    func updateMarkers(_ items: [MarkerDisplayItem], draft: MarkerRegion?) {
         currentItems = items
         currentDraft = draft
         ensureOverlayOnTop()
         repositionOverlay()
     }
 
-    /// Shows the draft pill right away instead of waiting for SwiftUI to pass the draft back
+    /// Shows the draft rectangle right away instead of waiting for SwiftUI to pass the draft back
     /// through `updateMarkers`, and returns it for use as a popover anchor.
-    func showDraft(_ draft: DraftMarkerPlacement) -> NSView? {
+    func showDraft(_ draft: MarkerRegion) -> NSView? {
         currentDraft = draft
         ensureOverlayOnTop()
         repositionOverlay()
-        return markerOverlay.currentDraftPillView()
+        return markerOverlay.currentDraftView()
     }
 
     func repositionOverlay() {
         markerOverlay.frame = overlayFrame()
-        markerOverlay.repositionPills(
+        markerOverlay.repositionMarkers(
             in: self,
             items: currentItems,
-            draftPlacement: currentDraft,
+            draftPlacement: regionBeingDrawn ?? currentDraft,
             isAddMarkerMode: isAddMarkerMode
         )
     }
@@ -127,15 +292,27 @@ final class ScorePDFView: PDFView {
         return bounds
     }
 
-    func resolveDropPoint(_ overlayPoint: CGPoint) -> (pageIndex: Int, normalizedX: Double, normalizedY: Double)? {
+    /// Converts a dragged marker's overlay frame to a page region. A moved marker lands on whichever page
+    /// is nearest its center and keeps its size; a resized one stays on its page and is cropped to it.
+    func resolveDrop(_ overlayFrame: CGRect, kind: MarkerDragKind, currentPageIndex: Int) -> MarkerRegion? {
         guard let document else { return nil }
-        let viewPoint = convert(overlayPoint, from: markerOverlay)
-        guard let page = self.page(for: viewPoint, nearest: true) else { return nil }
-        let pageIndex = document.index(for: page)
+        let viewRect = convert(overlayFrame, from: markerOverlay)
+        let target: PDFPage?
+        switch kind {
+        case .move:
+            target = page(for: CGPoint(x: viewRect.midX, y: viewRect.midY), nearest: true)
+        case .resize:
+            target = document.page(at: currentPageIndex)
+        }
+        guard let target else { return nil }
+        let pageIndex = document.index(for: target)
         guard pageIndex != NSNotFound else { return nil }
-        let pdfPoint = convert(viewPoint, to: page)
-        let (nx, ny) = CoordinateMath.normalizedPoint(from: pdfPoint, on: page)
-        return (pageIndex, nx, ny)
+
+        var pageRect = convert(viewRect, to: target)
+        if kind == .move {
+            pageRect = CoordinateMath.shifted(pageRect, inside: target.bounds(for: .cropBox))
+        }
+        return region(from: pageRect, on: target, pageIndex: pageIndex)
     }
 
     func isMarkerComfortablyVisible(_ marker: Marker) -> Bool {

@@ -9,23 +9,17 @@ struct MarkerDisplayItem: Equatable {
     let tooltip: String
 }
 
-struct DraftMarkerPlacement: Equatable {
-    let pageIndex: Int
-    let normalizedX: Double
-    let normalizedY: Double
-    let placeholderLabel: String
-}
-
 final class MarkerOverlayView: NSView {
     var onSelectMappedMarker: ((UUID) -> Void)?
     var onBindMarker: ((UUID, NSView) -> Void)?
     var onUnmappedHint: ((UUID, NSView) -> Void)?
-    var onDropMarker: ((UUID, CGPoint) -> Void)?
+    /// Reports the marker's final frame in overlay coordinates.
+    var onDropMarker: ((UUID, MarkerDragKind, CGRect) -> Void)?
     var onInspectMarker: ((UUID, NSView) -> Void)?
     var onBuildContextMenu: ((UUID, NSView) -> NSMenu?)?
 
-    private var pillViews: [UUID: MarkerPillView] = [:]
-    private var draftPillView: MarkerPillView?
+    private var markerViews: [UUID: MarkerRegionView] = [:]
+    private var draftView: MarkerRegionView?
     private var draggingMarkerID: UUID?
 
     override var isFlipped: Bool { false }
@@ -62,14 +56,14 @@ final class MarkerOverlayView: NSView {
         return nil
     }
 
-    func repositionPills(
+    func repositionMarkers(
         in pdfView: ScorePDFView,
         items: [MarkerDisplayItem],
-        draftPlacement: DraftMarkerPlacement?,
+        draftPlacement: MarkerRegion?,
         isAddMarkerMode: Bool
     ) {
         guard let document = pdfView.document else {
-            clearAllPills()
+            clearAllMarkers()
             return
         }
 
@@ -83,109 +77,107 @@ final class MarkerOverlayView: NSView {
             }
         }
 
-        let fontSize = min(max(11.5 * sqrt(pdfView.scaleFactor), 10.0), 13.5)
         var visibleIDs = Set<UUID>()
 
         for item in items {
             guard let page = visiblePageMap[item.marker.pageIndex] else { continue }
             visibleIDs.insert(item.marker.id)
 
-            let pill: MarkerPillView
-            if let existing = pillViews[item.marker.id] {
-                pill = existing
+            let markerView: MarkerRegionView
+            if let existing = markerViews[item.marker.id] {
+                markerView = existing
             } else {
-                pill = MarkerPillView(markerID: item.marker.id)
-                wirePillCallbacks(pill)
-                addSubview(pill)
-                pillViews[item.marker.id] = pill
+                markerView = MarkerRegionView(markerID: item.marker.id)
+                wireMarkerCallbacks(markerView)
+                addSubview(markerView)
+                markerViews[item.marker.id] = markerView
             }
 
-            pill.configure(
-                label: item.marker.label,
+            markerView.configure(
+                accessibilityLabel: item.marker.label,
                 style: item.isActive ? .active : (item.isMapped ? .mapped : .unmapped),
-                fontSize: fontSize,
                 isAddMarkerMode: isAddMarkerMode,
                 tooltip: item.tooltip
             )
 
-            // Do not fight the user's cursor while actively dragging this pill.
+            // Do not fight the user's cursor while actively dragging this marker.
             if draggingMarkerID != item.marker.id {
-                let pdfPt = CoordinateMath.pdfPoint(
-                    fromNormalizedX: item.marker.normalizedX,
-                    normalizedY: item.marker.normalizedY,
-                    on: page
-                )
-                let viewPt = pdfView.convert(pdfPt, from: page)
-                let overlayPt = convert(viewPt, from: pdfView)
-                pill.centerAt(overlayPt)
-                pill.isHidden = !pill.frame.intersects(bounds)
+                let pageRect = CoordinateMath.pdfRect(for: item.marker, on: page)
+                markerView.frame = convert(pdfView.convert(pageRect, from: page), from: pdfView)
+                markerView.isHidden = !markerView.frame.intersects(bounds)
             } else {
-                pill.isHidden = false
+                markerView.isHidden = false
             }
         }
 
-        // Remove pills for markers that are off-screen or deleted.
-        for (id, pill) in pillViews where !visibleIDs.contains(id) {
+        // Remove markers for markers that are off-screen or deleted.
+        for (id, markerView) in markerViews where !visibleIDs.contains(id) {
             if draggingMarkerID == id { continue }
-            pill.removeFromSuperview()
-            pillViews.removeValue(forKey: id)
+            markerView.removeFromSuperview()
+            markerViews.removeValue(forKey: id)
         }
 
-        // Render draft placement pill while naming popover is open.
+        // Render the draft rectangle while it is being drawn or named.
         if let draft = draftPlacement, let page = visiblePageMap[draft.pageIndex] {
-            let pill = draftPillView ?? {
-                let created = MarkerPillView(markerID: nil)
+            let markerView = draftView ?? {
+                let created = MarkerRegionView(markerID: nil)
                 addSubview(created)
-                draftPillView = created
+                draftView = created
                 return created
             }()
 
-            pill.configure(
-                label: draft.placeholderLabel,
+            markerView.configure(
+                accessibilityLabel: "New marker",
                 style: .draft,
-                fontSize: fontSize,
                 isAddMarkerMode: true,
                 tooltip: "New marker"
             )
-            let pdfPt = CoordinateMath.pdfPoint(
-                fromNormalizedX: draft.normalizedX,
-                normalizedY: draft.normalizedY,
-                on: page
+            let pageRect = CoordinateMath.pdfRect(
+                centerX: draft.normalizedX,
+                centerY: draft.normalizedY,
+                size: draft.size,
+                in: page.bounds(for: .cropBox)
             )
-            let viewPt = pdfView.convert(pdfPt, from: page)
-            let overlayPt = convert(viewPt, from: pdfView)
-            pill.centerAt(overlayPt)
-            pill.isHidden = !pill.frame.intersects(bounds)
-        } else if let existingDraft = draftPillView {
+            markerView.frame = convert(pdfView.convert(pageRect, from: page), from: pdfView)
+            markerView.isHidden = !markerView.frame.intersects(bounds)
+        } else if let existingDraft = draftView {
             existingDraft.removeFromSuperview()
-            draftPillView = nil
+            draftView = nil
         }
     }
 
-    func pillView(for markerID: UUID) -> NSView? {
-        pillViews[markerID]
+    func markerView(for markerID: UUID) -> NSView? {
+        markerViews[markerID]
     }
 
-    func currentDraftPillView() -> NSView? {
-        draftPillView
+    func currentDraftView() -> NSView? {
+        draftView
+    }
+
+    /// The marker under a point in this view's coordinates, if it is inside the visible area.
+    func markerView(at point: CGPoint) -> MarkerRegionView? {
+        guard bounds.contains(point) else { return nil }
+        return subviews.reversed().lazy
+            .compactMap { $0 as? MarkerRegionView }
+            .first { !$0.isHidden && $0.frame.contains(point) }
     }
 
     func pulseMarker(id: UUID) {
-        guard let pill = pillViews[id] else { return }
-        pill.pulse()
+        guard let markerView = markerViews[id] else { return }
+        markerView.pulse()
     }
 
-    private func clearAllPills() {
-        for (_, pill) in pillViews {
-            pill.removeFromSuperview()
+    private func clearAllMarkers() {
+        for (_, markerView) in markerViews {
+            markerView.removeFromSuperview()
         }
-        pillViews.removeAll()
-        draftPillView?.removeFromSuperview()
-        draftPillView = nil
+        markerViews.removeAll()
+        draftView?.removeFromSuperview()
+        draftView = nil
     }
 
-    private func wirePillCallbacks(_ pill: MarkerPillView) {
-        pill.onLeftClick = { [weak self] id, isMapped, isOptionHeld, isAddMode, view in
+    private func wireMarkerCallbacks(_ markerView: MarkerRegionView) {
+        markerView.onLeftClick = { [weak self] id, isMapped, isOptionHeld, isAddMode, view in
             guard let self else { return }
             if isOptionHeld && !isMapped {
                 self.onBindMarker?(id, view)
@@ -199,25 +191,40 @@ final class MarkerOverlayView: NSView {
                 self.onUnmappedHint?(id, view)
             }
         }
-        pill.onDragBegan = { [weak self] id in
+        markerView.onDragBegan = { [weak self] id in
             self?.draggingMarkerID = id
         }
-        pill.onDragEnded = { [weak self] id, centerPoint in
+        markerView.onDragEnded = { [weak self] id, kind, frame in
             self?.draggingMarkerID = nil
-            self?.onDropMarker?(id, centerPoint)
+            self?.onDropMarker?(id, kind, frame)
         }
-        pill.onContextMenuRequested = { [weak self] id, view in
+        markerView.onContextMenuRequested = { [weak self] id, view in
             self?.onBuildContextMenu?(id, view)
         }
-        pill.onDoubleClick = { [weak self] id, view in
+        markerView.onDoubleClick = { [weak self] id, view in
             self?.onInspectMarker?(id, view)
         }
     }
 }
 
-// MARK: - MarkerPillView
+// MARK: - MarkerRegionView
 
-final class MarkerPillView: NSView {
+enum MarkerDragKind {
+    case move
+    case resize
+}
+
+/// The sides of a marker that follow the cursor during a resize.
+struct MarkerEdges: OptionSet {
+    let rawValue: Int
+    static let left = MarkerEdges(rawValue: 1)
+    static let right = MarkerEdges(rawValue: 2)
+    static let bottom = MarkerEdges(rawValue: 4)
+    static let top = MarkerEdges(rawValue: 8)
+}
+
+/// Translucent rectangle drawn over the score. It has no text, so whatever is printed underneath stays readable.
+final class MarkerRegionView: NSView {
     enum VisualStyle: Equatable {
         case mapped
         case active
@@ -230,16 +237,15 @@ final class MarkerPillView: NSView {
     var onLeftClick: ((UUID, Bool, Bool, Bool, NSView) -> Void)?
     var onDoubleClick: ((UUID, NSView) -> Void)?
     var onDragBegan: ((UUID) -> Void)?
-    var onDragEnded: ((UUID, CGPoint) -> Void)?
+    var onDragEnded: ((UUID, MarkerDragKind, CGRect) -> Void)?
     var onContextMenuRequested: ((UUID, NSView) -> NSMenu?)?
 
-    private var label: String = ""
     private var style: VisualStyle = .mapped
-    private var fontSize: CGFloat = 11.5
     private var isAddMarkerMode: Bool = false
 
     private var mouseDownPointInSuperview: CGPoint?
-    private var initialCenterInSuperview: CGPoint?
+    private var initialFrame: CGRect = .zero
+    private var resizeEdges: MarkerEdges = []
     private var dragAllowedForEvent: Bool = false
     private var isDragging: Bool = false
     private var optionHeldOnDown: Bool = false
@@ -257,33 +263,28 @@ final class MarkerPillView: NSView {
     }
 
     func configure(
-        label: String,
+        accessibilityLabel: String,
         style: VisualStyle,
-        fontSize: CGFloat,
         isAddMarkerMode: Bool,
         tooltip: String
     ) {
-        let needsRedraw = self.label != label || self.style != style || abs(self.fontSize - fontSize) > 0.25
-        self.label = label
-        self.style = style
-        self.fontSize = fontSize
-        self.isAddMarkerMode = isAddMarkerMode
-        self.toolTip = tooltip
-
-        if needsRedraw {
-            updateIntrinsicSize()
+        if self.style != style {
+            self.style = style
             needsDisplay = true
         }
+        self.isAddMarkerMode = isAddMarkerMode
+        if toolTip != tooltip {
+            toolTip = tooltip
+        }
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(accessibilityLabel)
     }
 
-    func centerAt(_ point: CGPoint) {
-        let newOrigin = CGPoint(
-            x: (point.x - bounds.width / 2.0).rounded(),
-            y: (point.y - bounds.height / 2.0).rounded()
-        )
-        if frame.origin != newOrigin {
-            frame.origin = newOrigin
-        }
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = frame.size != newSize
+        super.setFrameSize(newSize)
+        if changed { needsDisplay = true }
     }
 
     func pulse() {
@@ -312,57 +313,39 @@ final class MarkerPillView: NSView {
         }
     }
 
-    private func updateIntrinsicSize() {
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: fontSize, weight: style == .active ? .bold : .semibold)
-        ]
-        let textSize = (label as NSString).size(withAttributes: attrs)
-        let width = max(ceil(textSize.width) + 14, 24)
-        let height = max(ceil(textSize.height) + 7, 20)
-        let currentCenter = CGPoint(x: frame.midX, y: frame.midY)
-        frame.size = CGSize(width: width, height: height)
-        centerAt(currentCenter)
-    }
-
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
 
-        let inset: CGFloat = style == .active ? 1.5 : 1.0
-        let pillRect = bounds.insetBy(dx: inset, dy: inset)
-        let radius = pillRect.height / 2.0
-        let path = NSBezierPath(roundedRect: pillRect, xRadius: radius, yRadius: radius)
-
+        // Pages are white even in dark mode, so these colors don't follow the window's appearance.
         let fillColor: NSColor
         let borderColor: NSColor
-        let textColor: NSColor
+        let lineWidth: CGFloat
         var isDashed = false
-        var lineWidth: CGFloat = 1.25
 
         switch style {
         case .active:
-            fillColor = NSColor.controlAccentColor.withAlphaComponent(0.92)
-            borderColor = NSColor.white.withAlphaComponent(0.95)
-            textColor = NSColor.white
-            lineWidth = 2.0
-        case .mapped:
-            fillColor = NSColor.windowBackgroundColor.withAlphaComponent(0.90)
-            borderColor = NSColor.controlAccentColor.withAlphaComponent(0.85)
-            textColor = NSColor.labelColor
-            lineWidth = 1.5
-        case .unmapped:
-            fillColor = NSColor.windowBackgroundColor.withAlphaComponent(0.65)
-            borderColor = NSColor.secondaryLabelColor.withAlphaComponent(0.75)
-            textColor = NSColor.secondaryLabelColor
-            isDashed = true
-            lineWidth = 1.25
-        case .draft:
-            fillColor = NSColor.controlAccentColor.withAlphaComponent(0.22)
+            fillColor = NSColor.controlAccentColor.withAlphaComponent(0.38)
             borderColor = NSColor.controlAccentColor
-            textColor = NSColor.labelColor
+            lineWidth = 2.5
+        case .mapped:
+            fillColor = NSColor.controlAccentColor.withAlphaComponent(0.16)
+            borderColor = NSColor.controlAccentColor.withAlphaComponent(0.6)
+            lineWidth = 1.0
+        case .unmapped:
+            fillColor = NSColor.systemGray.withAlphaComponent(0.12)
+            borderColor = NSColor.systemGray.withAlphaComponent(0.8)
+            lineWidth = 1.0
             isDashed = true
-            lineWidth = 1.75
+        case .draft:
+            fillColor = NSColor.controlAccentColor.withAlphaComponent(0.2)
+            borderColor = NSColor.controlAccentColor
+            lineWidth = 1.5
+            isDashed = true
         }
 
+        let rect = bounds.insetBy(dx: lineWidth / 2, dy: lineWidth / 2)
+        let radius = min(3, rect.width / 4, rect.height / 4)
+        let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
         fillColor.setFill()
         path.fill()
 
@@ -373,29 +356,67 @@ final class MarkerPillView: NSView {
             path.setLineDash(pattern, count: pattern.count, phase: 0)
         }
         path.stroke()
+    }
 
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: fontSize, weight: style == .active ? .bold : .semibold),
-            .foregroundColor: textColor,
-            .paragraphStyle: paragraph
-        ]
-        let textSize = (label as NSString).size(withAttributes: attrs)
-        let textRect = NSRect(
-            x: 0,
-            y: (bounds.height - textSize.height) / 2.0,
-            width: bounds.width,
-            height: textSize.height
-        )
-        (label as NSString).draw(in: textRect, withAttributes: attrs)
+    // MARK: - Resizing
+
+    /// Thickness of the resize zone along each side. The middle half always stays available for moving.
+    private var resizeMargin: CGSize {
+        CGSize(width: min(6, bounds.width / 4), height: min(6, bounds.height / 4))
+    }
+
+    func resizeEdges(at point: CGPoint) -> MarkerEdges {
+        let margin = resizeMargin
+        var edges: MarkerEdges = []
+        if point.x < bounds.minX + margin.width { edges.insert(.left) }
+        if point.x > bounds.maxX - margin.width { edges.insert(.right) }
+        if point.y < bounds.minY + margin.height { edges.insert(.bottom) }
+        if point.y > bounds.maxY - margin.height { edges.insert(.top) }
+        return edges
+    }
+
+    static func resizedFrame(_ frame: CGRect, edges: MarkerEdges, dx: CGFloat, dy: CGFloat) -> CGRect {
+        let minWidth = min(8, frame.width)
+        let minHeight = min(8, frame.height)
+        var (minX, maxX, minY, maxY) = (frame.minX, frame.maxX, frame.minY, frame.maxY)
+        if edges.contains(.left) { minX = min(minX + dx, maxX - minWidth) }
+        if edges.contains(.right) { maxX = max(maxX + dx, minX + minWidth) }
+        if edges.contains(.bottom) { minY = min(minY + dy, maxY - minHeight) }
+        if edges.contains(.top) { maxY = max(maxY + dy, minY + minHeight) }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
     // MARK: - Mouse & Context Menu Handling
 
-    override func resetCursorRects() {
-        if style == .draft { return }
-        addCursorRect(bounds, cursor: isAddMarkerMode ? .openHand : .pointingHand)
+    /// The cursor for what a drag or click starting at `point` would do.
+    func cursor(at point: CGPoint, optionHeld: Bool) -> NSCursor {
+        if style == .draft { return .arrow }
+        guard isAddMarkerMode || optionHeld else { return .pointingHand }
+        return Self.resizeCursor(for: resizeEdges(at: point)) ?? .openHand
+    }
+
+    static func resizeCursor(for edges: MarkerEdges) -> NSCursor? {
+        if edges.isEmpty { return nil }
+        if #available(macOS 15.0, *) {
+            let position: NSCursor.FrameResizePosition
+            switch edges {
+            case [.top, .left]: position = .topLeft
+            case [.top, .right]: position = .topRight
+            case [.bottom, .left]: position = .bottomLeft
+            case [.bottom, .right]: position = .bottomRight
+            case .left: position = .left
+            case .right: position = .right
+            case .top: position = .top
+            default: position = .bottom
+            }
+            return .frameResize(position: position, directions: .all)
+        }
+        // Diagonal resize cursors aren't available before macOS 15.
+        switch edges {
+        case .left, .right: return .resizeLeftRight
+        case .top, .bottom: return .resizeUpDown
+        default: return .crosshair
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -404,15 +425,15 @@ final class MarkerPillView: NSView {
         dragAllowedForEvent = isAddMarkerMode || optionHeldOnDown
         isDragging = false
         mouseDownPointInSuperview = superview.convert(event.locationInWindow, from: nil)
-        initialCenterInSuperview = CGPoint(x: frame.midX, y: frame.midY)
+        initialFrame = frame
+        resizeEdges = resizeEdges(at: convert(event.locationInWindow, from: nil))
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let markerID,
               dragAllowedForEvent,
               let superview,
-              let startPoint = mouseDownPointInSuperview,
-              let initialCenter = initialCenterInSuperview
+              let startPoint = mouseDownPointInSuperview
         else { return }
 
         let currentPoint = superview.convert(event.locationInWindow, from: nil)
@@ -422,18 +443,20 @@ final class MarkerPillView: NSView {
         if !isDragging, hypot(dx, dy) > 5.0 {
             isDragging = true
             onDragBegan?(markerID)
-            NSCursor.closedHand.push()
         }
 
         if isDragging {
-            centerAt(CGPoint(x: initialCenter.x + dx, y: initialCenter.y + dy))
+            (Self.resizeCursor(for: resizeEdges) ?? .closedHand).set()
+            frame = resizeEdges.isEmpty
+                ? initialFrame.offsetBy(dx: dx, dy: dy)
+                : Self.resizedFrame(initialFrame, edges: resizeEdges, dx: dx, dy: dy)
         }
     }
 
     override func mouseUp(with event: NSEvent) {
         defer {
             mouseDownPointInSuperview = nil
-            initialCenterInSuperview = nil
+            resizeEdges = []
             dragAllowedForEvent = false
             isDragging = false
             optionHeldOnDown = false
@@ -442,8 +465,11 @@ final class MarkerPillView: NSView {
         guard let markerID else { return }
 
         if isDragging {
-            NSCursor.pop()
-            onDragEnded?(markerID, CGPoint(x: frame.midX, y: frame.midY))
+            cursor(
+                at: convert(event.locationInWindow, from: nil),
+                optionHeld: event.modifierFlags.contains(.option)
+            ).set()
+            onDragEnded?(markerID, resizeEdges.isEmpty ? .move : .resize, frame)
             return
         }
 

@@ -156,6 +156,41 @@ final class LibraryPersistenceTests: XCTestCase {
         XCTAssertEqual(store.activeScore?.recordings.first?.timestamps[marker.id]?.timeSeconds, 12.5)
     }
 
+    func testMarkerRegionIsSavedAndResizeCanBeUndone() throws {
+        let libraryDir = tempRoot.appendingPathComponent("library-region", isDirectory: true)
+        let store = LibraryStore(libraryDirectory: libraryDir, debounceMilliseconds: 0)
+        _ = try XCTUnwrap(store.importPDF(at: try makeDummyPDF(named: "Region.pdf")))
+        let drawn = NormalizedSize(width: 0.05, height: 0.03)
+        let marker = try XCTUnwrap(store.addMarker(
+            label: "A",
+            pageIndex: 0,
+            normalizedX: 0.3,
+            normalizedY: 0.4,
+            size: drawn,
+            sectionID: nil,
+            recordingID: nil,
+            timestamp: nil
+        ))
+
+        let resized = NormalizedSize(width: 0.1, height: 0.06)
+        store.setMarkerRegion(
+            id: marker.id,
+            region: MarkerRegion(pageIndex: 0, normalizedX: 0.35, normalizedY: 0.42, size: resized),
+            actionName: "Resize Marker"
+        )
+        XCTAssertEqual(store.activeScore?.markers.first?.size, resized)
+        XCTAssertEqual(store.activeScore?.markers.first?.normalizedX, 0.35)
+
+        store.undo()
+        XCTAssertEqual(store.activeScore?.markers.first, marker)
+        store.redo()
+        store.flushPendingSaves()
+
+        let reloaded = LibraryStore(libraryDirectory: libraryDir, debounceMilliseconds: 0)
+        reloaded.openScore(id: try XCTUnwrap(store.activeScore?.id))
+        XCTAssertEqual(reloaded.activeScore?.markers.first?.size, resized)
+    }
+
     func testCopyAndSwitchLibraryDirectoryAndMigrationBackup() throws {
         let dirA = tempRoot.appendingPathComponent("library-A", isDirectory: true)
         let dirB = tempRoot.appendingPathComponent("library-B", isDirectory: true)

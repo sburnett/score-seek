@@ -86,21 +86,22 @@ A lightweight **Manage Recordings** popover/sheet allows renaming recordings, ad
 
 #### Placement & Naming
 - **Trigger**:
-  - **Option-click** anywhere on a PDF page, **or**
-  - Toggle **"Add Marker" mode** in the toolbar (`A`) so plain left-clicks on empty PDF space place markers.
-- **Timestamp Capture**: At the moment of click, the app captures the normalized `(x, y)` coordinates on the clicked page and—if a recording is active and loaded—the current `(trackId, currentTime)`. (If no recording is active yet, the marker is still created as an unmapped score marker.)
-- **Inline Naming Popover**: Immediately anchors to the newly dropped marker with a focused text field:
+  - **Option-drag** a rectangle anywhere on a PDF page, **or**
+  - Toggle **"Add Marker" mode** in the toolbar (`A`) so a plain drag on empty PDF space draws a marker.
+  - A click without a drag places a default-sized rectangle (24×24 pt).
+- **Timestamp Capture**: On **mouse-down**, before the rectangle is drawn, the app captures the current `(trackId, currentTime)` if a recording is active and loaded, so time spent drawing doesn't delay the timestamp. (If no recording is active yet, the marker is still created as an unmapped score marker.)
+- **Inline Naming Popover**: Anchors to the newly drawn marker on mouse-up with a focused text field, prefilled with any text the PDF has inside the rectangle (e.g., a printed rehearsal letter):
   - Pressing **Return** saves the marker. Leaving the text empty assigns a smart auto-label (incrementing the previous marker's pattern: e.g., `A` → `B`, `14` → `15`, or `M1` → `M2`).
   - Pressing **Escape** cancels placement and removes the draft marker.
   - Optional section picker inside the popover defaults to the section of the preceding marker.
 
 #### Visual Representation on the PDF
-- Markers render as **compact, semi-transparent pill badges** displaying their label (e.g., `14`, `A`, `Mvt II`).
+- Markers render as **translucent tinted rectangles with no text**, so they can sit on top of printed text such as rehearsal letters. Labels appear in the sidebar and in the hover tooltip.
 - **Visual states**:
-  - **Mapped (active recording)**: Solid translucent badge with clear border and readable label.
-  - **Active (currently playing / most recently passed)**: Highlighted with the macOS accent color ring and subtle fill boost.
-  - **Unmapped (not yet timestamped for the active recording)**: Dimmed badge with a dashed outline, signaling that the marker exists on the score (e.g., from another recording) and can be synced to the active recording.
-- **Zoom-Adaptive Sizing**: Badges maintain a comfortable screen-space size with gentle clamping (e.g., remaining legible when zoomed out to full-page view without obscuring surrounding notation when zoomed in).
+  - **Mapped (active recording)**: Light accent-color tint with a thin solid border.
+  - **Active (currently playing / most recently passed)**: Stronger accent-color tint with a thick border.
+  - **Unmapped (not yet timestamped for the active recording)**: Faint gray tint with a dashed border, signaling that the marker exists on the score (e.g., from another recording) and can be synced to the active recording.
+- **Sizing**: Rectangles are fixed to the page and scale with zoom.
 
 #### Seeking & Multi-Recording Syncing
 - **Clicking a mapped marker**: Seeks playback to the marker's `(trackId, timeSeconds)` while **preserving the current play/pause state** (if paused, playback moves to that timestamp and remains paused; if playing, playback continues from the new timestamp).
@@ -110,7 +111,7 @@ A lightweight **Manage Recordings** popover/sheet allows renaming recordings, ad
   - Normal-clicking an unmapped marker outside Sync/Add mode does not accidentally overwrite anything; it shows a subtle hint tooltip (`Option-click to bind to current time`).
 
 #### Repositioning & Fine-Tuning
-- **Reposition**: Drag a marker while in **Add/Edit Marker mode**, or **Option-drag** at any time, to move it cleanly on the page.
+- **Reposition / Resize**: While in **Add/Edit Marker mode**, or with **Option** held at any time, drag the middle of a marker to move it, or an edge or corner to resize it. The cursor shows which of these a drag would do.
 - **Right-Click Context Menu / Inspector Popover**:
   - **Rename / Change Section**
   - **Nudge Timestamp** (for active recording): `-1.0s`, `-0.5s`, `+0.5s`, `+1.0s`, or direct numeric `mm:ss.d` entry.
@@ -126,7 +127,7 @@ A lightweight **Manage Recordings** popover/sheet allows renaming recordings, ad
 - **Selection Behavior**: Clicking a row scrolls/turns the PDF to center the marker (with a brief visual highlight pulse) **and** seeks audio to the marker's timestamp if mapped in the active recording (preserving play/pause state).
 
 ### 2.6 Playback, Auto-Follow & Recording Switching
-- **Active Marker Tracking**: During playback, the app continuously identifies the active marker for the active recording: among markers mapped to the current `trackId`, the marker with the greatest `timeSeconds <= currentTime + 0.15s`. Both the PDF pill and the sidebar row highlight automatically.
+- **Active Marker Tracking**: During playback, the app continuously identifies the active marker for the active recording: among markers mapped to the current `trackId`, the marker with the greatest `timeSeconds <= currentTime + 0.15s`. Both the PDF marker and the sidebar row highlight automatically.
 - **Auto-Follow Mode (Toggleable)**:
   - When enabled, whenever the active marker changes during playback, the PDF smoothly scrolls or turns to bring that marker into the upper-third of the viewport (if it is not already comfortably visible).
   - If the user manually scrolls or turns pages away, auto-follow does not aggressively fight the scroll; it resumes on the next active-marker transition (or can be toggled off with `F`).
@@ -185,7 +186,7 @@ A lightweight **Manage Recordings** popover/sheet allows renaming recordings, ad
 | - Custom PDFView   |  | - Persistent WKWebView (always window-attached)     |
 | - MarkerOverlay    |  | - WKUserScript (score-seek-bridge.js)               |
 | - Norm. coords     |  | - Cross-track seek state machine                    |
-| - Option-click /   |  | - Track-end interception & auto-advance             |
+| - Option-drag /    |  | - Track-end interception & auto-advance             |
 |   drag / popover   |  | - URL & DOM playlist/album extractor                |
 +--------------------+  +-----------------------------------------------------+
 ```
@@ -256,15 +257,22 @@ struct ScoreSection: Codable, Identifiable {
     var sortOrder: Int
 }
 
+struct NormalizedSize: Codable, Equatable {
+    var width: Double
+    var height: Double
+}
+
 struct Marker: Codable, Identifiable {
     let id: UUID
     var label: String
     /// 0-indexed page number in the PDFDocument.
     var pageIndex: Int
-    /// Normalized [0, 1] horizontal coordinate relative to page cropBox (left -> right).
+    /// Center of the marker: normalized [0, 1] horizontal coordinate relative to page cropBox (left -> right).
     var normalizedX: Double
-    /// Normalized [0, 1] vertical coordinate relative to page cropBox (top -> bottom).
+    /// Center of the marker: normalized [0, 1] vertical coordinate relative to page cropBox (top -> bottom).
     var normalizedY: Double
+    /// Fraction of the page cropBox; nil for markers saved before rectangles existed.
+    var size: NormalizedSize?
     var sectionID: UUID?
     var notes: String?
 }
@@ -444,22 +452,22 @@ func pdfPoint(from normalizedX: Double, _ normalizedY: Double, on page: PDFPage)
 Rather than rasterizing markers into PDF annotations (which would mutate the user's original PDF file or clutter `PDFAnnotation` hit-testing across zoom levels), markers are rendered in a dedicated **transparent overlay `NSView` synchronized to `PDFView`**:
 
 1. `ScorePDFView` subclasses `PDFView` and hosts a `MarkerOverlayView` positioned over the `PDFView`'s viewport.
-2. Whenever `PDFView` scrolls (`NSView.boundsDidChangeNotification` on the enclosing `NSScrollView.contentView`), zooms (`Notification.Name.PDFViewScaleChanged`), changes display mode (`PDFViewDisplayModeChanged`), or changes visible pages (`PDFViewPageChanged`), `MarkerOverlayView` repositions pill subviews for **only the currently visible pages** (`pdfView.visiblePages`).
-   - Limiting rendered pill views to `visiblePages` ensures smooth 60–120fps scrolling even on 300-page orchestral scores with hundreds of markers.
-3. Each visible marker's screen position is computed via `pdfView.convert(pdfPoint, from: page)`.
+2. Whenever `PDFView` scrolls (`NSView.boundsDidChangeNotification` on the enclosing `NSScrollView.contentView`), zooms (`Notification.Name.PDFViewScaleChanged`), changes display mode (`PDFViewDisplayModeChanged`), or changes visible pages (`PDFViewPageChanged`), `MarkerOverlayView` repositions marker subviews for **only the currently visible pages** (`pdfView.visiblePages`).
+   - Limiting rendered marker views to `visiblePages` ensures smooth 60–120fps scrolling even on 300-page orchestral scores with hundreds of markers.
+3. Each visible marker's frame is computed by converting its page rectangle with `pdfView.convert(pageRect, from: page)`.
 4. **Input Handling in `ScorePDFView`**:
-   - **Normal click on a marker pill**: Handled directly by the pill view → seeks to marker (if mapped) or shows hint / binds (if unmapped + Sync mode).
-   - **Option-click on an unmapped pill**: Immediately binds that marker to the active recording's current `(trackId, currentTime)`.
-   - **Option-click on PDF canvas (or plain click when Add Marker mode is active)**: Intercepted in `ScorePDFView.mouseDown(with:)` before `PDFView`'s text selection; resolves `page = self.page(for: viewPoint, nearest: false)` and `pdfPoint = self.convert(viewPoint, to: page)`, creates the draft marker, and anchors an `NSPopover` (hosting a SwiftUI naming view) right at the marker pill.
-   - **Dragging a pill** (in Add/Edit mode or Option-drag): Tracks mouse drag, clamps to the target page's bounds (even allowing drag across adjacent visible pages!), and commits normalized coordinates on `mouseUp`.
-   - **Right-click on a pill**: Opens a native context menu / inspector popover for Rename, Section, Timestamp Nudge, Re-stamp, Clear Timestamp, or Delete.
+   - **Normal click on a marker rectangle**: Handled directly by the marker view → seeks to marker (if mapped) or shows hint / binds (if unmapped + Sync mode).
+   - **Option-click on an unmapped marker**: Immediately binds that marker to the active recording's current `(trackId, currentTime)`.
+   - **Option-drag on the PDF canvas (or plain drag when Add Marker mode is active)**: Intercepted in `ScorePDFView.mouseDown(with:)` before `PDFView`'s text selection. It runs its own event-tracking loop until mouse-up, because PDFKit's subviews can otherwise take the drag events. The rectangle is cropped to the page it started on, and an `NSPopover` (hosting a SwiftUI naming view) is then anchored to it.
+   - **Dragging a marker** (in Add/Edit mode or Option-drag): Moving keeps the size, can cross to another visible page, and is clamped inside it; resizing stays on the marker's page. Both commit a normalized region on `mouseUp`.
+   - **Right-click on a marker**: Opens a native context menu / inspector popover for Rename, Section, Timestamp Nudge, Re-stamp, Clear Timestamp, or Delete.
 
 ### 6.3 Navigating to a Marker from the Sidebar
 When a marker is selected in the central list:
 1. Resolve `PDFPage` at `marker.pageIndex` and `pdfPoint`.
 2. In **Single Page** mode, navigate to `page`.
 3. In **Continuous** or **Two-Page Spread** modes, use `PDFDestination(page: page, at: adjustedPoint)` where `adjustedPoint` offsets upward by ~25% of the viewport height so the marker lands comfortably in the upper third of the screen rather than pinned to the top bezel.
-4. Trigger a brief scale/glow pulse animation on the marker pill so the eye locates it immediately on dense pages.
+4. Trigger a brief scale/glow pulse animation on the marker rectangle so the eye locates it immediately on dense pages.
 
 ---
 
@@ -488,6 +496,8 @@ When the user presses Enter with an empty label in the placement popover:
   - Single uppercase letter (`"A"`..`"Y"`) → next letter (`"B"`..`"Z"`)
   - Prefix + integer (e.g., `"m. 24"`, `"R3"`) → increment suffix (`"m. 25"`, `"R4"`)
   - Fallback → `"Marker <count + 1>"`
+
+If the PDF has text inside the rectangle, the field is prefilled with it instead. Text over 40 characters, with no letters or digits, or containing private-use characters (common in music fonts) is ignored.
 
 ### 7.4 Edge Case Matrix
 
@@ -530,8 +540,8 @@ score-seek/
 │   │       └── score-seek-bridge.js    # Injected HTML5 <video> & DOM bridge
 │   ├── PDF/
 │   │   ├── PDFScoreView.swift          # NSViewRepresentable wrapper
-│   │   ├── ScorePDFView.swift          # Custom PDFView (Option-click, display modes)
-│   │   ├── MarkerOverlayView.swift     # Visible-page marker pills, drag, pulse
+│   │   ├── ScorePDFView.swift          # Custom PDFView (marker drawing, display modes)
+│   │   ├── MarkerOverlayView.swift     # Visible-page marker rectangles, drag, pulse
 │   │   └── MarkerPopoverView.swift     # Inline naming & inspector popover
 │   ├── Session/
 │   │   └── ScoreSessionController.swift # Active marker, auto-follow, recording switch
@@ -566,7 +576,7 @@ score-seek/
 
 3. **Phase 3 — Marker Overlay, Placement, Editing & Central Marker List**
    - Implement normalized coordinate math and `MarkerOverlayView` synchronized to `PDFView` visible pages.
-   - Add Option-click / Add Marker mode placement with inline naming popover + smart auto-labeling.
+   - Add Option-drag / Add Marker mode placement with inline naming popover + smart auto-labeling.
    - Add drag repositioning, right-click inspector (rename, section, nudge `±0.5s`/`±1s`, re-stamp, clear, delete), and `UndoManager` support.
    - Build the score-ordered Central Marker List with optional user-defined sections, search, and jump-to-marker (PDF + audio, preserving play/pause state).
 

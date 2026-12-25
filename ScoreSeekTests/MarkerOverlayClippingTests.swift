@@ -12,31 +12,31 @@ final class MarkerOverlayClippingTests: XCTestCase {
         XCTAssertEqual(pdfView.markerOverlay.layer?.masksToBounds, true)
     }
 
-    func testHitTestIgnoresClippedAndOffscreenPortionsOfPills() {
+    func testHitTestIgnoresClippedAndOffscreenPortionsOfMarkers() {
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
         let overlay = MarkerOverlayView(frame: NSRect(x: 200, y: 0, width: 400, height: 400))
         container.addSubview(overlay)
 
-        // Pill completely to the left of overlay's bounds (as if floating over left sidebar).
-        let offscreenPill = MarkerPillView(markerID: UUID())
-        offscreenPill.frame = NSRect(x: -60, y: 180, width: 40, height: 22)
-        overlay.addSubview(offscreenPill)
+        // Marker completely to the left of overlay's bounds (as if floating over left sidebar).
+        let offscreenMarker = MarkerRegionView(markerID: UUID())
+        offscreenMarker.frame = NSRect(x: -60, y: 180, width: 40, height: 22)
+        overlay.addSubview(offscreenMarker)
 
-        // Pill straddling the left boundary of the overlay (left half clipped, right half visible).
-        let straddlingPill = MarkerPillView(markerID: UUID())
-        straddlingPill.frame = NSRect(x: -16, y: 100, width: 40, height: 22)
-        overlay.addSubview(straddlingPill)
+        // Marker straddling the left boundary of the overlay (left half clipped, right half visible).
+        let straddlingMarker = MarkerRegionView(markerID: UUID())
+        straddlingMarker.frame = NSRect(x: -16, y: 100, width: 40, height: 22)
+        overlay.addSubview(straddlingMarker)
 
-        // Pill fully inside the overlay.
-        let insidePill = MarkerPillView(markerID: UUID())
-        insidePill.frame = NSRect(x: 120, y: 200, width: 40, height: 22)
-        overlay.addSubview(insidePill)
+        // Marker fully inside the overlay.
+        let insideMarker = MarkerRegionView(markerID: UUID())
+        insideMarker.frame = NSRect(x: 120, y: 200, width: 40, height: 22)
+        overlay.addSubview(insideMarker)
 
         // Points are in container (overlay's superview) coordinates: overlay starts at x = 200.
-        XCTAssertNil(overlay.hitTest(NSPoint(x: 160, y: 191)), "Off-screen pill over sidebar must not be hit")
-        XCTAssertNil(overlay.hitTest(NSPoint(x: 192, y: 111)), "Clipped left half of straddling pill must not be hit")
-        XCTAssertTrue(overlay.hitTest(NSPoint(x: 210, y: 111)) === straddlingPill, "Visible right half of straddling pill should be hit")
-        XCTAssertTrue(overlay.hitTest(NSPoint(x: 340, y: 211)) === insidePill, "Fully visible pill should be hit")
+        XCTAssertNil(overlay.hitTest(NSPoint(x: 160, y: 191)), "Off-screen marker over sidebar must not be hit")
+        XCTAssertNil(overlay.hitTest(NSPoint(x: 192, y: 111)), "Clipped left half of straddling marker must not be hit")
+        XCTAssertTrue(overlay.hitTest(NSPoint(x: 210, y: 111)) === straddlingMarker, "Visible right half of straddling marker should be hit")
+        XCTAssertTrue(overlay.hitTest(NSPoint(x: 340, y: 211)) === insideMarker, "Fully visible marker should be hit")
         XCTAssertNil(overlay.hitTest(NSPoint(x: 300, y: 300)), "Empty overlay space must pass clicks through")
     }
 
@@ -80,28 +80,28 @@ final class MarkerOverlayClippingTests: XCTestCase {
 
         XCTAssertTrue(pdfView.bounds.contains(pdfView.markerOverlay.frame))
 
-        let leftPill = try XCTUnwrap(pdfView.markerOverlay.pillView(for: leftMarker.id))
-        XCTAssertLessThan(leftPill.frame.maxX, 0, "Expected left marker to be scrolled off the left edge")
-        XCTAssertTrue(leftPill.isHidden, "Marker scrolled completely off-screen to the left should be hidden")
+        let leftView = try XCTUnwrap(pdfView.markerOverlay.markerView(for: leftMarker.id))
+        XCTAssertLessThan(leftView.frame.maxX, 0, "Expected left marker to be scrolled off the left edge")
+        XCTAssertTrue(leftView.isHidden, "Marker scrolled completely off-screen to the left should be hidden")
 
-        // Ensure clicking in the sidebar region where the off-screen pill sits does not hit the overlay.
+        // Ensure clicking in the sidebar region where the off-screen marker sits does not hit the overlay.
         let offscreenCenterInPDFView = pdfView.convert(
-            NSPoint(x: leftPill.frame.midX, y: leftPill.frame.midY),
+            NSPoint(x: leftView.frame.midX, y: leftView.frame.midY),
             from: pdfView.markerOverlay
         )
         XCTAssertNil(pdfView.markerOverlay.hitTest(offscreenCenterInPDFView))
 
-        let centerPill = try XCTUnwrap(pdfView.markerOverlay.pillView(for: centerMarker.id))
+        let centerView = try XCTUnwrap(pdfView.markerOverlay.markerView(for: centerMarker.id))
         XCTAssertTrue(
-            pdfView.markerOverlay.bounds.contains(NSPoint(x: centerPill.frame.midX, y: centerPill.frame.midY)),
-            "Test setup: center marker should be inside the viewport, got \(centerPill.frame) in \(pdfView.markerOverlay.bounds)"
+            pdfView.markerOverlay.bounds.contains(NSPoint(x: centerView.frame.midX, y: centerView.frame.midY)),
+            "Test setup: center marker should be inside the viewport, got \(centerView.frame) in \(pdfView.markerOverlay.bounds)"
         )
-        XCTAssertFalse(centerPill.isHidden, "On-screen marker should remain visible")
+        XCTAssertFalse(centerView.isHidden, "On-screen marker should remain visible")
         let centerInPDFView = pdfView.convert(
-            NSPoint(x: centerPill.frame.midX, y: centerPill.frame.midY),
+            NSPoint(x: centerView.frame.midX, y: centerView.frame.midY),
             from: pdfView.markerOverlay
         )
-        XCTAssertTrue(pdfView.markerOverlay.hitTest(centerInPDFView) === centerPill)
+        XCTAssertTrue(pdfView.markerOverlay.hitTest(centerInPDFView) === centerView)
     }
 
     // MARK: - Helpers

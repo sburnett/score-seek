@@ -137,4 +137,28 @@ final class LibraryModelsTests: XCTestCase {
             ["A", "B", "U1", "C", "U2"]
         )
     }
+
+    func testMarkerSizeRoundTripsThroughJSON() throws {
+        let marker = Marker(
+            label: "A",
+            pageIndex: 0,
+            normalizedX: 0.25,
+            normalizedY: 0.4,
+            size: NormalizedSize(width: 0.05, height: 0.03)
+        )
+        let decoded = try JSONDecoder().decode(Marker.self, from: JSONEncoder().encode(marker))
+        XCTAssertEqual(decoded, marker)
+    }
+
+    func testMarkerSavedBeforeSizesExistedStillLoads() throws {
+        let json = """
+        {"id": "7B0C1B52-54B5-4B0E-9B53-0B3C6B0B7A11", "label": "A", "pageIndex": 3,
+         "normalizedX": 0.25, "normalizedY": 0.4}
+        """
+        let marker = try JSONDecoder().decode(Marker.self, from: Data(json.utf8))
+        XCTAssertNil(marker.size)
+        XCTAssertEqual(marker.label, "A")
+        XCTAssertEqual(marker.normalizedX, 0.25)
+        XCTAssertEqual(marker.normalizedY, 0.4)
+    }
 }

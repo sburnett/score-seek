@@ -14,7 +14,7 @@ struct MainWindowView: View {
     let markerSearchFocusTrigger: Int
 
     @State private var sidebarTab: SidebarTab = .markers
-    @State private var draftPlacement: DraftMarkerPlacement?
+    @State private var draftPlacement: MarkerRegion?
     @State private var isDropTargeted: Bool = false
     @State private var showManageRecordingsSheet: Bool = false
     @State private var pendingPlaylistImport: PlaylistImportDraft?
@@ -461,17 +461,19 @@ struct MainWindowView: View {
 
     private var pdfMarkerCallbacks: PDFMarkerCallbacks {
         PDFMarkerCallbacks(
-            onCanvasPlace: { pageIndex, nx, ny in
-                beginMarkerPlacement(pageIndex: pageIndex, normalizedX: nx, normalizedY: ny)
-            },
+            onBeginPlacement: beginMarkerPlacement,
             onSelectMappedMarker: { markerID in
                 session.seekToMarker(id: markerID)
             },
             onBindMarker: { markerID in
                 bindOrRestampMarker(id: markerID)
             },
-            onDropMarker: { markerID, pageIndex, nx, ny in
-                libraryStore.moveMarker(id: markerID, pageIndex: pageIndex, normalizedX: nx, normalizedY: ny)
+            onDropMarker: { markerID, kind, region in
+                libraryStore.setMarkerRegion(
+                    id: markerID,
+                    region: region,
+                    actionName: kind == .move ? "Move Marker" : "Resize Marker"
+                )
             },
             onEditMarkerLabelAndSection: { markerID, label, sectionID in
                 libraryStore.updateMarker(id: markerID, label: label, sectionID: .some(sectionID))
@@ -507,10 +509,8 @@ struct MainWindowView: View {
         )
     }
 
-    private func beginMarkerPlacement(pageIndex: Int, normalizedX: Double, normalizedY: Double) {
-        guard let score = libraryStore.activeScore else { return }
-
-        // Capture timestamp immediately at click time.
+    /// Captures the timestamp at mouse-down; the returned closure names and saves the marker once drawn.
+    private func beginMarkerPlacement() -> (MarkerRegion) -> Void {
         let captured = session.currentStampTarget
         let capturedSummary: String? = captured.map { target in
             let timeStr = TimeFormatting.format(target.timeSeconds, includeTenths: true)
@@ -522,26 +522,33 @@ struct MainWindowView: View {
             return "\(session.activeRecording?.name ?? "Recording") • \(timeStr)"
         }
 
+        return { region in
+            nameMarker(in: region, captured: captured, capturedSummary: capturedSummary)
+        }
+    }
+
+    private func nameMarker(
+        in region: MarkerRegion,
+        captured: (recordingID: UUID, track: Track, timeSeconds: Double)?,
+        capturedSummary: String?
+    ) {
+        guard let score = libraryStore.activeScore else { return }
+
         let preceding = AutoLabeler.precedingMarker(
             in: score.markers,
-            pageIndex: pageIndex,
-            normalizedX: normalizedX,
-            normalizedY: normalizedY
+            pageIndex: region.pageIndex,
+            normalizedX: region.normalizedX,
+            normalizedY: region.normalizedY
         )
         let suggested = AutoLabeler.nextLabel(after: preceding?.label, totalMarkerCount: score.markers.count)
         let defaultSectionID = preceding?.sectionID
 
-        let draft = DraftMarkerPlacement(
-            pageIndex: pageIndex,
-            normalizedX: normalizedX,
-            normalizedY: normalizedY,
-            placeholderLabel: suggested
-        )
-        draftPlacement = draft
+        draftPlacement = region
 
         DispatchQueue.main.async {
             pdfController.presentNamingPopover(
-                for: draft,
+                for: region,
+                initialLabel: pdfController.labelText(in: region) ?? "",
                 suggestedLabel: suggested,
                 sections: score.sections,
                 initialSectionID: defaultSectionID,
@@ -553,9 +560,10 @@ struct MainWindowView: View {
                     }
                     libraryStore.addMarker(
                         label: enteredLabel,
-                        pageIndex: pageIndex,
-                        normalizedX: normalizedX,
-                        normalizedY: normalizedY,
+                        pageIndex: region.pageIndex,
+                        normalizedX: region.normalizedX,
+                        normalizedY: region.normalizedY,
+                        size: region.size,
                         sectionID: sectionID,
                         recordingID: captured?.recordingID,
                         timestamp: timestamp

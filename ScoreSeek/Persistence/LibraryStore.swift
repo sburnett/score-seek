@@ -333,6 +333,7 @@ final class LibraryStore {
         pageIndex: Int,
         normalizedX: Double,
         normalizedY: Double,
+        size: NormalizedSize? = nil,
         sectionID: UUID?,
         recordingID: UUID?,
         timestamp: MarkerTimestamp?
@@ -354,6 +355,7 @@ final class LibraryStore {
             pageIndex: pageIndex,
             normalizedX: min(max(normalizedX, 0), 1),
             normalizedY: min(max(normalizedY, 0), 1),
+            size: size,
             sectionID: sectionID
         )
 
@@ -391,12 +393,13 @@ final class LibraryStore {
         }
     }
 
-    func moveMarker(id: UUID, pageIndex: Int, normalizedX: Double, normalizedY: Double) {
-        performUndoableScoreEdit(actionName: "Move Marker") { score in
+    func setMarkerRegion(id: UUID, region: MarkerRegion, actionName: String) {
+        performUndoableScoreEdit(actionName: actionName) { score in
             guard let idx = score.markers.firstIndex(where: { $0.id == id }) else { return }
-            score.markers[idx].pageIndex = pageIndex
-            score.markers[idx].normalizedX = min(max(normalizedX, 0), 1)
-            score.markers[idx].normalizedY = min(max(normalizedY, 0), 1)
+            score.markers[idx].pageIndex = region.pageIndex
+            score.markers[idx].normalizedX = min(max(region.normalizedX, 0), 1)
+            score.markers[idx].normalizedY = min(max(region.normalizedY, 0), 1)
+            score.markers[idx].size = region.size
         }
     }
 

@@ -47,4 +47,62 @@ final class CoordinateMathTests: XCTestCase {
         XCTAssertEqual(above.x, 1.0, accuracy: 0.0001)
         XCTAssertEqual(above.y, 1.0, accuracy: 0.0001)
     }
+
+    // MARK: - Marker rectangles
+
+    private let offsetCropBox = CGRect(x: 36, y: 72, width: 800, height: 600)
+
+    private func assertEqual(_ actual: CGRect, _ expected: CGRect, line: UInt = #line) {
+        XCTAssertEqual(actual.minX, expected.minX, accuracy: 0.001, line: line)
+        XCTAssertEqual(actual.minY, expected.minY, accuracy: 0.001, line: line)
+        XCTAssertEqual(actual.width, expected.width, accuracy: 0.001, line: line)
+        XCTAssertEqual(actual.height, expected.height, accuracy: 0.001, line: line)
+    }
+
+    func testRectRoundTripWithNonZeroOriginCropBox() throws {
+        let rect = CGRect(x: 196, y: 492, width: 80, height: 60)
+        let normalized = try XCTUnwrap(CoordinateMath.normalizedRect(from: rect, in: offsetCropBox))
+        XCTAssertEqual(normalized.x, 0.25, accuracy: 0.0001)
+        XCTAssertEqual(normalized.y, 0.25, accuracy: 0.0001)
+        XCTAssertEqual(normalized.size.width, 0.1, accuracy: 0.0001)
+        XCTAssertEqual(normalized.size.height, 0.1, accuracy: 0.0001)
+
+        assertEqual(
+            CoordinateMath.pdfRect(centerX: normalized.x, centerY: normalized.y, size: normalized.size, in: offsetCropBox),
+            rect
+        )
+    }
+
+    func testRectDrawnPastPageEdgeIsCropped() throws {
+        let rect = CGRect(x: 16, y: 652, width: 60, height: 60)
+        let normalized = try XCTUnwrap(CoordinateMath.normalizedRect(from: rect, in: offsetCropBox))
+        assertEqual(
+            CoordinateMath.pdfRect(centerX: normalized.x, centerY: normalized.y, size: normalized.size, in: offsetCropBox),
+            CGRect(x: 36, y: 652, width: 40, height: 20)
+        )
+    }
+
+    func testRectWithNoAreaOnPageIsNil() {
+        XCTAssertNil(CoordinateMath.normalizedRect(from: CGRect(x: 0, y: 0, width: 20, height: 20), in: offsetCropBox))
+        XCTAssertNil(CoordinateMath.normalizedRect(from: CGRect(x: 100, y: 100, width: 0, height: 20), in: offsetCropBox))
+    }
+
+    func testRectCenteredNearEdgeIsShiftedInsideAtFullSize() {
+        let size = NormalizedSize(width: 0.1, height: 0.1)
+        assertEqual(
+            CoordinateMath.pdfRect(centerX: 0, centerY: 0, size: size, in: offsetCropBox),
+            CGRect(x: 36, y: 612, width: 80, height: 60)
+        )
+        assertEqual(
+            CoordinateMath.pdfRect(centerX: 1, centerY: 1, size: size, in: offsetCropBox),
+            CGRect(x: 756, y: 72, width: 80, height: 60)
+        )
+    }
+
+    func testRectWithoutSizeUsesDefaultCenteredOnPoint() {
+        let rect = CoordinateMath.pdfRect(centerX: 0.5, centerY: 0.5, size: nil, in: offsetCropBox)
+        XCTAssertEqual(rect.size, CoordinateMath.defaultMarkerSize)
+        XCTAssertEqual(rect.midX, 436, accuracy: 0.001)
+        XCTAssertEqual(rect.midY, 372, accuracy: 0.001)
+    }
 }

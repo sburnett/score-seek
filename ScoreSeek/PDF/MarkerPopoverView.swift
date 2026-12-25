@@ -50,6 +50,8 @@ enum TimeFormatting {
 // MARK: - Inline Naming Popover (Placed Marker)
 
 struct MarkerNamingPopoverView: View {
+    /// Text found in the PDF, prefilled for editing; empty if there was none.
+    let initialLabel: String
     let suggestedLabel: String
     let sections: [ScoreSection]
     let initialSectionID: UUID?
@@ -57,11 +59,12 @@ struct MarkerNamingPopoverView: View {
     let onCommit: (String, UUID?) -> Void
     let onCancel: () -> Void
 
-    @State private var labelText: String = ""
+    @State private var labelText: String
     @State private var selectedSectionID: UUID?
     @FocusState private var isLabelFocused: Bool
 
     init(
+        initialLabel: String,
         suggestedLabel: String,
         sections: [ScoreSection],
         initialSectionID: UUID?,
@@ -69,12 +72,14 @@ struct MarkerNamingPopoverView: View {
         onCommit: @escaping (String, UUID?) -> Void,
         onCancel: @escaping () -> Void
     ) {
+        self.initialLabel = initialLabel
         self.suggestedLabel = suggestedLabel
         self.sections = sections
         self.initialSectionID = initialSectionID
         self.capturedTimestampSummary = capturedTimestampSummary
         self.onCommit = onCommit
         self.onCancel = onCancel
+        _labelText = State(initialValue: initialLabel)
         _selectedSectionID = State(initialValue: initialSectionID)
     }
 

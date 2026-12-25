@@ -4,11 +4,12 @@ import PDFKit
 import SwiftUI
 
 struct PDFMarkerCallbacks {
-    var onCanvasPlace: (Int, Double, Double) -> Void
+    /// Called on mouse-down; the returned closure receives the finished region on mouse-up.
+    var onBeginPlacement: () -> (MarkerRegion) -> Void
     var onSelectMappedMarker: (UUID) -> Void
     /// Attempts to bind/re-stamp a marker; returns an error message if binding is currently blocked.
     var onBindMarker: (UUID) -> String?
-    var onDropMarker: (UUID, Int, Double, Double) -> Void
+    var onDropMarker: (UUID, MarkerDragKind, MarkerRegion) -> Void
     var onEditMarkerLabelAndSection: (UUID, String, UUID?) -> Void
     var onNudgeTimestamp: (UUID, Double) -> Void
     var onSetExactTimestamp: (UUID, Double) -> Void
@@ -81,7 +82,8 @@ final class PDFViewerController {
     }
 
     func presentNamingPopover(
-        for draft: DraftMarkerPlacement,
+        for draft: MarkerRegion,
+        initialLabel: String,
         suggestedLabel: String,
         sections: [ScoreSection],
         initialSectionID: UUID?,
@@ -90,7 +92,7 @@ final class PDFViewerController {
         onCancel: @escaping () -> Void
     ) {
         // SwiftUI may not have delivered the draft to the PDF view yet, so hand it over directly.
-        // If it still can't be shown, cancel rather than strand a pill with no naming popover.
+        // If it still can't be shown, cancel rather than strand a rectangle with no naming popover.
         guard let pdfView, let anchor = pdfView.showDraft(draft) else {
             onCancel()
             return
@@ -100,6 +102,7 @@ final class PDFViewerController {
         pdfView.showPopover(
             content: {
                 MarkerNamingPopoverView(
+                    initialLabel: initialLabel,
                     suggestedLabel: suggestedLabel,
                     sections: sections,
                     initialSectionID: initialSectionID,
@@ -126,6 +129,10 @@ final class PDFViewerController {
         )
     }
 
+    func labelText(in region: MarkerRegion) -> String? {
+        pdfView?.labelText(in: region)
+    }
+
     func closePopover() {
         pdfView?.closeActivePopover()
     }
@@ -146,7 +153,7 @@ struct PDFScoreView: NSViewRepresentable {
     let savedPageIndex: Int
     let isAddMarkerMode: Bool
     let markerItems: [MarkerDisplayItem]
-    let draftPlacement: DraftMarkerPlacement?
+    let draftPlacement: MarkerRegion?
     let controller: PDFViewerController
     let callbacks: PDFMarkerCallbacks
     let onZoomChanged: (Double) -> Void
@@ -259,8 +266,8 @@ struct PDFScoreView: NSViewRepresentable {
 
             observers = [scaleObserver, pageObserver]
 
-            pdfView.onCanvasClickToPlace = { [weak self] pageIndex, nx, ny in
-                self?.callbacks.onCanvasPlace(pageIndex, nx, ny)
+            pdfView.onBeginPlacement = { [weak self] in
+                self?.callbacks.onBeginPlacement() ?? { _ in }
             }
 
             let overlay = pdfView.markerOverlay
@@ -297,10 +304,11 @@ struct PDFScoreView: NSViewRepresentable {
                     behavior: .transient
                 )
             }
-            overlay.onDropMarker = { [weak self, weak pdfView] id, overlayPoint in
+            overlay.onDropMarker = { [weak self, weak pdfView] id, kind, frame in
                 guard let self, let pdfView else { return }
-                if let resolved = pdfView.resolveDropPoint(overlayPoint) {
-                    self.callbacks.onDropMarker(id, resolved.pageIndex, resolved.normalizedX, resolved.normalizedY)
+                if let marker = self.callbacks.resolveInspectorData(id)?.marker,
+                   let region = pdfView.resolveDrop(frame, kind: kind, currentPageIndex: marker.pageIndex) {
+                    self.callbacks.onDropMarker(id, kind, region)
                 } else {
                     pdfView.repositionOverlay()
                 }

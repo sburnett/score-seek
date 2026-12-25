@@ -205,15 +205,31 @@ struct ScoreSection: Codable, Identifiable, Equatable {
     }
 }
 
+/// Marker dimensions as fractions of the page cropBox's width and height.
+struct NormalizedSize: Codable, Equatable {
+    var width: Double
+    var height: Double
+}
+
+/// A rectangle on a PDF page, stored as a normalized center and size.
+struct MarkerRegion: Equatable {
+    var pageIndex: Int
+    var normalizedX: Double
+    var normalizedY: Double
+    var size: NormalizedSize
+}
+
 struct Marker: Codable, Identifiable, Equatable {
     let id: UUID
     var label: String
     /// 0-indexed page number in the PDFDocument.
     var pageIndex: Int
-    /// Normalized [0, 1] horizontal coordinate relative to page cropBox (left -> right).
+    /// Center of the marker: normalized [0, 1] horizontal coordinate relative to page cropBox (left -> right).
     var normalizedX: Double
-    /// Normalized [0, 1] vertical coordinate relative to page cropBox (top -> bottom).
+    /// Center of the marker: normalized [0, 1] vertical coordinate relative to page cropBox (top -> bottom).
     var normalizedY: Double
+    /// `nil` for markers saved before rectangles existed; these use `CoordinateMath.defaultMarkerSize`.
+    var size: NormalizedSize?
     var sectionID: UUID?
     var notes: String?
 
@@ -223,6 +239,7 @@ struct Marker: Codable, Identifiable, Equatable {
         pageIndex: Int,
         normalizedX: Double,
         normalizedY: Double,
+        size: NormalizedSize? = nil,
         sectionID: UUID? = nil,
         notes: String? = nil
     ) {
@@ -231,6 +248,7 @@ struct Marker: Codable, Identifiable, Equatable {
         self.pageIndex = pageIndex
         self.normalizedX = normalizedX
         self.normalizedY = normalizedY
+        self.size = size
         self.sectionID = sectionID
         self.notes = notes
     }
