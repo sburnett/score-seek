@@ -58,19 +58,19 @@ struct AppCommands: Commands {
         }
 
         CommandMenu("Markers") {
+            // These two check for a score when invoked instead of using `.disabled`: SwiftUI doesn't re-enable
+            // the items after a first score is imported, which would leave their shortcuts dead.
             Button(isAddMarkerMode ? "Exit Add / Sync Marker Mode" : "Enter Add / Sync Marker Mode") {
-                guard !isTextInputFocused() else { return }
+                guard libraryStore.activeScore != nil, !isTextInputFocused() else { return }
                 isAddMarkerMode.toggle()
             }
             .keyboardShortcut("a", modifiers: [])
-            .disabled(libraryStore.activeScore == nil)
 
             Button(session.isAutoFollowEnabled ? "Disable Auto-Follow" : "Enable Auto-Follow") {
-                guard !isTextInputFocused() else { return }
+                guard libraryStore.activeScore != nil, !isTextInputFocused() else { return }
                 session.isAutoFollowEnabled.toggle()
             }
             .keyboardShortcut("f", modifiers: [])
-            .disabled(libraryStore.activeScore == nil)
 
             Divider()
 

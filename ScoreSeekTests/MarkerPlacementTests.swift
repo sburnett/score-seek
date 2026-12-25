@@ -60,6 +60,53 @@ final class MarkerPlacementTests: XCTestCase {
         pdfView = nil
     }
 
+    func testScoreIsInitialFirstResponder() {
+        XCTAssertIdentical(window.initialFirstResponder, pdfView)
+    }
+
+    func testFocusScoreTakesFocusFromTextField() {
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
+        window.contentView?.addSubview(field)
+        XCTAssertTrue(window.makeFirstResponder(field))
+        XCTAssertTrue(window.firstResponder is NSTextView)
+
+        let controller = PDFViewerController()
+        XCTAssertFalse(controller.focusScore())
+        controller.pdfView = pdfView
+        XCTAssertTrue(controller.focusScore())
+        XCTAssertIdentical(window.firstResponder, pdfView)
+    }
+
+    func testMenuShortcutsWinOverPDFScrollingKeys() throws {
+        let target = MenuTarget()
+        let item = NSMenuItem(title: "Play", action: #selector(MenuTarget.fire), keyEquivalent: " ")
+        item.keyEquivalentModifierMask = []
+        item.target = target
+        let submenu = NSMenu(title: "Playback")
+        submenu.addItem(item)
+        let menu = NSMenu()
+        let holder = NSMenuItem()
+        holder.submenu = submenu
+        menu.addItem(holder)
+        let originalMenu = NSApp.mainMenu
+        NSApp.mainMenu = menu
+        defer { NSApp.mainMenu = originalMenu }
+
+        pdfView.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: " ",
+            charactersIgnoringModifiers: " ",
+            isARepeat: false,
+            keyCode: 49
+        )))
+        XCTAssertEqual(target.fireCount, 1)
+    }
+
     func testOptionClickPlacesMarkerOverBlankSpace() throws {
         try click(at: blankPoint, modifiers: .option)
         try assertSinglePlacement(at: blankPoint)
@@ -439,5 +486,13 @@ final class MarkerPlacementTests: XCTestCase {
         ctx.endPDFPage()
         ctx.closePDF()
         return try XCTUnwrap(PDFDocument(data: data as Data))
+    }
+}
+
+private final class MenuTarget: NSObject {
+    private(set) var fireCount = 0
+
+    @objc func fire() {
+        fireCount += 1
     }
 }

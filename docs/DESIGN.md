@@ -152,6 +152,7 @@ A lightweight **Manage Recordings** popover/sheet allows renaming recordings, ad
 | `F` | Toggle Auto-Follow PDF scrolling |
 | `W` | Toggle YouTube Music Web Player Drawer |
 | `⌘F` | Focus Marker List search field |
+| `Esc` / `Return` | In the Marker List search field: return focus to the score |
 | `⌘U` | Add Recording / Track from URL |
 | `⌘1` / `⌘2` / `⌘3` | Single Page / Continuous Scroll / Two-Page Spread |
 | `⌘+` / `⌘-` / `⌘0` | Zoom In / Zoom Out / Fit Width |

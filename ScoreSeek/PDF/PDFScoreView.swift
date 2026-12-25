@@ -73,6 +73,14 @@ final class PDFViewerController {
         onPageCommitted?(resolved)
     }
 
+    /// Moves keyboard focus to the score, so single-key shortcuts aren't typed into a text field.
+    /// Returns `false` if no score is showing.
+    @discardableResult
+    func focusScore() -> Bool {
+        guard let pdfView, let window = pdfView.window else { return false }
+        return window.makeFirstResponder(pdfView)
+    }
+
     func isMarkerComfortablyVisible(_ marker: Marker) -> Bool {
         pdfView?.isMarkerComfortablyVisible(marker) ?? false
     }

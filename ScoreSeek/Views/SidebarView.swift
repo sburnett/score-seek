@@ -17,6 +17,8 @@ struct SidebarView: View {
     let currentPlaybackSummary: () -> String?
     let markerSearchFocusTrigger: Int
 
+    /// Moves keyboard focus to the score; returns `false` if there is none to focus.
+    let onFocusScore: () -> Bool
     let onImportPDF: () -> Void
     let onSelectScore: (UUID) -> Void
     let onJumpToMarker: (Marker) -> Void
@@ -139,6 +141,13 @@ struct SidebarView: View {
 
     // MARK: - Markers Tab (Central Marker List)
 
+    /// Keeps the search text, so the filtered list stays put while shortcuts work again.
+    private func leaveMarkerSearch() {
+        if !onFocusScore() {
+            isMarkerSearchFocused = false
+        }
+    }
+
     private var markersPane: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
@@ -149,6 +158,8 @@ struct SidebarView: View {
                     .textFieldStyle(.plain)
                     .font(.callout)
                     .focused($isMarkerSearchFocused)
+                    .onSubmit(leaveMarkerSearch)
+                    .onExitCommand(perform: leaveMarkerSearch)
                 if !markerSearchText.isEmpty {
                     Button {
                         markerSearchText = ""

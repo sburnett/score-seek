@@ -67,6 +67,7 @@ struct MainWindowView: View {
                         canRestampCurrentTime: session.canStampCurrentTime,
                         currentPlaybackSummary: { session.currentStampSummary },
                         markerSearchFocusTrigger: markerSearchFocusTrigger,
+                        onFocusScore: { pdfController.focusScore() },
                         onImportPDF: presentImportPDFPanel,
                         onSelectScore: selectScore,
                         onJumpToMarker: { marker in

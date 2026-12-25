@@ -81,7 +81,9 @@ final class ScorePDFView: PDFView {
         super.viewDidMoveToWindow()
         if let modifierMonitor { NSEvent.removeMonitor(modifierMonitor) }
         modifierMonitor = nil
-        guard window != nil else { return }
+        guard let window else { return }
+        // Otherwise the marker search field gets focus at launch and swallows single-key shortcuts.
+        window.initialFirstResponder = self
         // Pressing Option changes what a drag does, even when the mouse is still.
         modifierMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             self?.refreshCursor(optionHeld: event.modifierFlags.contains(.option))
@@ -155,6 +157,14 @@ final class ScorePDFView: PDFView {
         let point = window.mouseLocationOutsideOfEventStream
         guard bounds.contains(convert(point, from: nil)) else { return }
         applyCursor(atWindowPoint: point, optionHeld: optionHeld)
+    }
+
+    // MARK: - Keyboard
+
+    /// PDFKit uses keys such as Space and the arrows for scrolling, so offer them to the menu shortcuts first.
+    override func keyDown(with event: NSEvent) {
+        if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return }
+        super.keyDown(with: event)
     }
 
     // MARK: - Placement
