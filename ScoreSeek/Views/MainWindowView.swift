@@ -16,6 +16,25 @@ private struct PlaybackTimeObserver: View {
     }
 }
 
+/// A re-stamp awaiting confirmation. Holds the time from when it was requested, since playback continues meanwhile.
+private struct PendingRestamp {
+    let markerID: UUID
+    let markerLabel: String
+    let recordingID: UUID
+    let timestamp: MarkerTimestamp
+    let oldSummary: String
+    let newSummary: String
+}
+
+/// A timestamp awaiting confirmation before it's cleared.
+private struct PendingClear {
+    let markerID: UUID
+    let markerLabel: String
+    let recordingID: UUID
+    let recordingName: String
+    let summary: String
+}
+
 struct MainWindowView: View {
     @Bindable var libraryStore: LibraryStore
     @Bindable var playbackEngine: WebPlaybackEngine
@@ -33,6 +52,8 @@ struct MainWindowView: View {
     @State private var showManageRecordingsSheet: Bool = false
     @State private var pendingPlaylistImport: PlaylistImportDraft?
     @State private var drawerStatusMessage: String?
+    @State private var pendingRestamp: PendingRestamp?
+    @State private var pendingClear: PendingClear?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -51,10 +72,10 @@ struct MainWindowView: View {
                         onJumpToMarker: { marker in
                             session.jumpToMarker(marker, pulse: true)
                         },
-                        onRestampMarker: { id in _ = bindOrRestampMarker(id: id) },
+                        onRestampMarker: requestRestamp,
                         onNudgeMarker: nudgeMarkerTimestamp,
                         onSetExactMarkerTime: setExactMarkerTimestamp,
-                        onClearMarkerTimestamp: clearMarkerTimestamp,
+                        onClearMarkerTimestamp: requestClearTimestamp,
                         onDeleteMarker: { id in libraryStore.deleteMarker(id: id) }
                     )
                     Divider()
@@ -182,6 +203,42 @@ struct MainWindowView: View {
                 session: session,
                 onDismiss: { showManageRecordingsSheet = false }
             )
+        }
+        .alert(
+            "Re-stamp Marker?",
+            isPresented: Binding(
+                get: { pendingRestamp != nil },
+                set: { if !$0 { pendingRestamp = nil } }
+            ),
+            presenting: pendingRestamp
+        ) { pending in
+            Button("Re-stamp") {
+                stampMarker(id: pending.markerID, inRecordingID: pending.recordingID, timestamp: pending.timestamp)
+                pendingRestamp = nil
+            }
+            Button("Cancel", role: .cancel) {
+                pendingRestamp = nil
+            }
+        } message: { pending in
+            Text("This changes the timestamp of \"\(pending.markerLabel)\" from \(pending.oldSummary) to \(pending.newSummary).")
+        }
+        .alert(
+            "Clear Timestamp?",
+            isPresented: Binding(
+                get: { pendingClear != nil },
+                set: { if !$0 { pendingClear = nil } }
+            ),
+            presenting: pendingClear
+        ) { pending in
+            Button("Clear", role: .destructive) {
+                libraryStore.clearTimestamp(forMarkerID: pending.markerID, inRecordingID: pending.recordingID)
+                pendingClear = nil
+            }
+            Button("Cancel", role: .cancel) {
+                pendingClear = nil
+            }
+        } message: { pending in
+            Text("This removes the timestamp of \"\(pending.markerLabel)\" (\(pending.summary)) in \"\(pending.recordingName)\". The marker and its timestamps in other recordings are kept.")
         }
         .onAppear {
             if libraryStore.activeScore == nil {
@@ -502,12 +559,8 @@ struct MainWindowView: View {
             onSetExactTimestamp: { markerID, seconds in
                 setExactMarkerTimestamp(id: markerID, seconds: seconds)
             },
-            onRestampMarker: { markerID in
-                _ = bindOrRestampMarker(id: markerID)
-            },
-            onClearTimestamp: { markerID in
-                clearMarkerTimestamp(id: markerID)
-            },
+            onRestampMarker: requestRestamp,
+            onClearTimestamp: requestClearTimestamp,
             onDeleteMarker: { markerID in
                 libraryStore.deleteMarker(id: markerID)
             },
@@ -608,15 +661,51 @@ struct MainWindowView: View {
         guard let target = session.currentStampTarget else {
             return session.stampBlockReason ?? "Unable to bind marker right now."
         }
-        let ts = MarkerTimestamp(trackID: target.track.id, timeSeconds: target.timeSeconds)
+        stampMarker(
+            id: markerID,
+            inRecordingID: target.recordingID,
+            timestamp: MarkerTimestamp(trackID: target.track.id, timeSeconds: target.timeSeconds)
+        )
+        return nil
+    }
+
+    private func stampMarker(id markerID: UUID, inRecordingID recordingID: UUID, timestamp: MarkerTimestamp) {
         libraryStore.setTimestamp(
             forMarkerID: markerID,
-            inRecordingID: target.recordingID,
-            timestamp: ts,
+            inRecordingID: recordingID,
+            timestamp: timestamp,
             actionName: "Stamp Marker"
         )
         session.refreshActiveMarker(allowAutoFollow: false)
-        return nil
+    }
+
+    /// Stamps from a menu or the inspector: asks first if that would overwrite an existing timestamp.
+    private func requestRestamp(id markerID: UUID) {
+        guard let recording = session.activeRecording,
+              let existing = recording.timestamps[markerID],
+              let marker = libraryStore.activeScore?.markers.first(where: { $0.id == markerID })
+        else {
+            bindOrRestampMarker(id: markerID)
+            return
+        }
+        guard let target = session.currentStampTarget else { return }
+        let timestamp = MarkerTimestamp(trackID: target.track.id, timeSeconds: target.timeSeconds)
+        pendingRestamp = PendingRestamp(
+            markerID: markerID,
+            markerLabel: marker.label,
+            recordingID: target.recordingID,
+            timestamp: timestamp,
+            oldSummary: timestampSummary(existing, in: recording),
+            newSummary: timestampSummary(timestamp, in: recording)
+        )
+    }
+
+    private func timestampSummary(_ timestamp: MarkerTimestamp, in recording: Recording) -> String {
+        let time = TimeFormatting.format(timestamp.timeSeconds, includeTenths: true)
+        guard recording.tracks.count > 1,
+              let index = recording.tracks.firstIndex(where: { $0.id == timestamp.trackID })
+        else { return time }
+        return "T\(index + 1) \(time)"
     }
 
     private func nudgeMarkerTimestamp(id markerID: UUID, delta: Double) {
@@ -636,9 +725,18 @@ struct MainWindowView: View {
         )
     }
 
-    private func clearMarkerTimestamp(id markerID: UUID) {
-        guard let recordingID = session.activeRecording?.id else { return }
-        libraryStore.clearTimestamp(forMarkerID: markerID, inRecordingID: recordingID)
+    private func requestClearTimestamp(id markerID: UUID) {
+        guard let recording = session.activeRecording,
+              let existing = recording.timestamps[markerID],
+              let marker = libraryStore.activeScore?.markers.first(where: { $0.id == markerID })
+        else { return }
+        pendingClear = PendingClear(
+            markerID: markerID,
+            markerLabel: marker.label,
+            recordingID: recording.id,
+            recordingName: recording.name,
+            summary: timestampSummary(existing, in: recording)
+        )
     }
 
     // MARK: - Add URL Sheet Trigger

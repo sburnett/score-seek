@@ -117,8 +117,8 @@ A lightweight **Manage Recordings** popover/sheet allows renaming recordings, ad
 - **Right-Click Context Menu / Inspector Popover**:
   - **Rename / Change Section**
   - **Nudge Timestamp** (for active recording): `-1.0s`, `-0.5s`, `+0.5s`, `+1.0s`, or direct numeric `mm:ss.d` entry.
-  - **Re-stamp to Current Time**: Updates the active recording's timestamp for this marker to the current playback position.
-  - **Clear Timestamp (This Recording)**: Unmaps the marker for the active recording without deleting it from the score or other recordings.
+  - **Re-stamp to Current Time**: Updates the active recording's timestamp for this marker to the current playback position. Asks for confirmation, showing the old and new times; the new time is the one when the item was chosen, not when it was confirmed. Binding an unmapped marker and Option-click re-stamping don't ask.
+  - **Clear Timestamp (This Recording)**: Unmaps the marker for the active recording without deleting it from the score or other recordings. Asks for confirmation.
   - **Delete Marker**: Removes the marker from the score (and all recordings), with Undo (`⌘Z`) support.
 
 ### 2.5 Central Marker List
