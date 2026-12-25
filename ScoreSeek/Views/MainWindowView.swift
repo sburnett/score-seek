@@ -531,15 +531,17 @@ struct MainWindowView: View {
         let suggested = AutoLabeler.nextLabel(after: preceding?.label, totalMarkerCount: score.markers.count)
         let defaultSectionID = preceding?.sectionID
 
-        draftPlacement = DraftMarkerPlacement(
+        let draft = DraftMarkerPlacement(
             pageIndex: pageIndex,
             normalizedX: normalizedX,
             normalizedY: normalizedY,
             placeholderLabel: suggested
         )
+        draftPlacement = draft
 
         DispatchQueue.main.async {
             pdfController.presentNamingPopover(
+                for: draft,
                 suggestedLabel: suggested,
                 sections: score.sections,
                 initialSectionID: defaultSectionID,

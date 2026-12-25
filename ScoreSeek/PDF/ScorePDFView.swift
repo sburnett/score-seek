@@ -97,6 +97,15 @@ final class ScorePDFView: PDFView {
         repositionOverlay()
     }
 
+    /// Shows the draft pill right away instead of waiting for SwiftUI to pass the draft back
+    /// through `updateMarkers`, and returns it for use as a popover anchor.
+    func showDraft(_ draft: DraftMarkerPlacement) -> NSView? {
+        currentDraft = draft
+        ensureOverlayOnTop()
+        repositionOverlay()
+        return markerOverlay.currentDraftPillView()
+    }
+
     func repositionOverlay() {
         markerOverlay.frame = overlayFrame()
         markerOverlay.repositionPills(

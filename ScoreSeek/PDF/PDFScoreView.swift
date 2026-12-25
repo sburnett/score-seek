@@ -81,6 +81,7 @@ final class PDFViewerController {
     }
 
     func presentNamingPopover(
+        for draft: DraftMarkerPlacement,
         suggestedLabel: String,
         sections: [ScoreSection],
         initialSectionID: UUID?,
@@ -88,9 +89,12 @@ final class PDFViewerController {
         onCommit: @escaping (String, UUID?) -> Void,
         onCancel: @escaping () -> Void
     ) {
-        guard let pdfView else { return }
-        pdfView.repositionOverlay()
-        guard let anchor = pdfView.markerOverlay.currentDraftPillView() else { return }
+        // SwiftUI may not have delivered the draft to the PDF view yet, so hand it over directly.
+        // If it still can't be shown, cancel rather than strand a pill with no naming popover.
+        guard let pdfView, let anchor = pdfView.showDraft(draft) else {
+            onCancel()
+            return
+        }
 
         var didCommit = false
         pdfView.showPopover(
