@@ -65,6 +65,12 @@ final class ScoreSessionController {
         return recording.tracks.first
     }
 
+    /// Whether `currentStampTarget` is available. Doesn't read the playback time, so views that only need
+    /// this aren't rebuilt on every playback tick.
+    var canStampCurrentTime: Bool {
+        !playbackEngine.isAdPlaying && activeRecording != nil && resolvedActiveTrack != nil
+    }
+
     var currentStampTarget: (recordingID: UUID, track: Track, timeSeconds: Double)? {
         guard !playbackEngine.isAdPlaying,
               let recording = activeRecording,

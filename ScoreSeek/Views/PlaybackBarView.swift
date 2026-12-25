@@ -5,8 +5,9 @@ struct PlaybackBarView: View {
     let activeScore: Score?
     let activeRecording: Recording?
     let activeTrackID: UUID?
-    let canJumpPreviousMarker: Bool
-    let canJumpNextMarker: Bool
+    /// These depend on the playback time, so they're read here rather than in the parent's body.
+    let canJumpPreviousMarker: () -> Bool
+    let canJumpNextMarker: () -> Bool
     let isAddMarkerMode: Bool
     @Binding var isDrawerOpen: Bool
 
@@ -182,7 +183,7 @@ struct PlaybackBarView: View {
                 Image(systemName: "backward.end.fill")
             }
             .buttonStyle(.borderless)
-            .disabled(!canJumpPreviousMarker)
+            .disabled(!canJumpPreviousMarker())
             .help("Previous Mapped Marker ([)")
 
             Button {
@@ -212,7 +213,7 @@ struct PlaybackBarView: View {
                 Image(systemName: "forward.end.fill")
             }
             .buttonStyle(.borderless)
-            .disabled(!canJumpNextMarker)
+            .disabled(!canJumpNextMarker())
             .help("Next Mapped Marker (])")
 
             Text(TimeFormatting.format(isScrubbing ? scrubTime : engine.currentTime))

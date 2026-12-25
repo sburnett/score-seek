@@ -2,6 +2,20 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Keeps the active marker in step with playback. The time changes several times a second, so it's observed
+/// here instead of in `MainWindowView`: rebuilding the whole window that often closes open submenus.
+private struct PlaybackTimeObserver: View {
+    let playbackEngine: WebPlaybackEngine
+    let session: ScoreSessionController
+
+    var body: some View {
+        Color.clear
+            .onChange(of: playbackEngine.currentTime) { _, _ in
+                session.refreshActiveMarker(allowAutoFollow: true)
+            }
+    }
+}
+
 struct MainWindowView: View {
     @Bindable var libraryStore: LibraryStore
     @Bindable var playbackEngine: WebPlaybackEngine
@@ -29,8 +43,8 @@ struct MainWindowView: View {
                         selectedTab: $sidebarTab,
                         activeRecording: session.activeRecording,
                         activeMarkerID: session.activeMarkerID,
-                        canRestampCurrentTime: session.currentStampTarget != nil,
-                        currentPlaybackSummary: session.currentStampSummary,
+                        canRestampCurrentTime: session.canStampCurrentTime,
+                        currentPlaybackSummary: { session.currentStampSummary },
                         markerSearchFocusTrigger: markerSearchFocusTrigger,
                         onImportPDF: presentImportPDFPanel,
                         onSelectScore: selectScore,
@@ -71,8 +85,8 @@ struct MainWindowView: View {
                 activeScore: libraryStore.activeScore,
                 activeRecording: session.activeRecording,
                 activeTrackID: session.resolvedActiveTrack?.id,
-                canJumpPreviousMarker: session.canJumpPreviousMarker,
-                canJumpNextMarker: session.canJumpNextMarker,
+                canJumpPreviousMarker: { session.canJumpPreviousMarker },
+                canJumpNextMarker: { session.canJumpNextMarker },
                 isAddMarkerMode: isAddMarkerMode,
                 isDrawerOpen: $isWebDrawerOpen,
                 onSelectRecording: { id in
@@ -186,8 +200,8 @@ struct MainWindowView: View {
             }
             session.syncForActiveScore()
         }
-        .onChange(of: playbackEngine.currentTime) { _, _ in
-            session.refreshActiveMarker(allowAutoFollow: true)
+        .background {
+            PlaybackTimeObserver(playbackEngine: playbackEngine, session: session)
         }
         .onChange(of: playbackEngine.currentVideoID) { _, _ in
             session.refreshActiveMarker(allowAutoFollow: true)

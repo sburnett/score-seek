@@ -151,7 +151,8 @@ struct MarkerInspectorPopoverView: View {
     let activeRecording: Recording?
     let currentTimestamp: MarkerTimestamp?
     let canRestampCurrentTime: Bool
-    let currentPlaybackSummary: String?
+    /// Read in `body` so only the inspector, not its presenter, updates as playback advances.
+    let currentPlaybackSummary: () -> String?
 
     let onSaveLabelAndSection: (String, UUID?) -> Void
     let onNudge: (Double) -> Void
@@ -172,7 +173,7 @@ struct MarkerInspectorPopoverView: View {
         activeRecording: Recording?,
         currentTimestamp: MarkerTimestamp?,
         canRestampCurrentTime: Bool,
-        currentPlaybackSummary: String?,
+        currentPlaybackSummary: @escaping () -> String?,
         onSaveLabelAndSection: @escaping (String, UUID?) -> Void,
         onNudge: @escaping (Double) -> Void,
         onSetExactTime: @escaping (Double) -> Void,
@@ -284,7 +285,7 @@ struct MarkerInspectorPopoverView: View {
                         }
                         .controlSize(.small)
                         .disabled(!canRestampCurrentTime)
-                        .help(currentPlaybackSummary ?? "Load a track in the active recording to stamp")
+                        .help(currentPlaybackSummary() ?? "Load a track in the active recording to stamp")
 
                         if currentTimestamp != nil {
                             Button("Clear") {

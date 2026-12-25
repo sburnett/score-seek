@@ -14,7 +14,7 @@ struct SidebarView: View {
     let activeRecording: Recording?
     let activeMarkerID: UUID?
     let canRestampCurrentTime: Bool
-    let currentPlaybackSummary: String?
+    let currentPlaybackSummary: () -> String?
     let markerSearchFocusTrigger: Int
 
     let onImportPDF: () -> Void
@@ -423,65 +423,20 @@ struct SidebarView: View {
             onJumpToMarker(marker)
         }
         .contextMenu {
-            Button("Edit / Inspect Marker…") {
-                inspectingMarkerID = marker.id
-            }
-
-            if !score.sections.isEmpty {
-                Menu("Section") {
-                    Button {
-                        libraryStore.updateMarker(id: marker.id, sectionID: .some(nil))
-                    } label: {
-                        if marker.sectionID == nil {
-                            Label("None", systemImage: "checkmark")
-                        } else {
-                            Text("None")
-                        }
-                    }
-                    Divider()
-                    ForEach(score.sections.sorted { $0.sortOrder < $1.sortOrder }) { section in
-                        Button {
-                            libraryStore.updateMarker(id: marker.id, sectionID: .some(section.id))
-                        } label: {
-                            if marker.sectionID == section.id {
-                                Label(section.name, systemImage: "checkmark")
-                            } else {
-                                Text(section.name)
-                            }
-                        }
-                    }
-                }
-            }
-
-            if activeRecording != nil {
-                Divider()
-
-                if timestamp != nil {
-                    Menu("Nudge Timestamp") {
-                        Button("-1.0s") { onNudgeMarker(marker.id, -1.0) }
-                        Button("-0.5s") { onNudgeMarker(marker.id, -0.5) }
-                        Button("+0.5s") { onNudgeMarker(marker.id, 0.5) }
-                        Button("+1.0s") { onNudgeMarker(marker.id, 1.0) }
-                    }
-                }
-
-                Button(timestamp == nil ? "Bind to Current Time" : "Re-stamp to Current Time") {
-                    onRestampMarker(marker.id)
-                }
-                .disabled(!canRestampCurrentTime)
-
-                if timestamp != nil {
-                    Button("Clear Timestamp (This Recording)") {
-                        onClearMarkerTimestamp(marker.id)
-                    }
-                }
-            }
-
-            Divider()
-
-            Button("Delete Marker", role: .destructive) {
-                onDeleteMarker(marker.id)
-            }
+            MarkerContextMenu(
+                marker: marker,
+                sections: score.sections,
+                hasActiveRecording: activeRecording != nil,
+                isMapped: timestamp != nil,
+                canRestampCurrentTime: canRestampCurrentTime,
+                onInspect: { inspectingMarkerID = marker.id },
+                onSetSection: { libraryStore.updateMarker(id: marker.id, sectionID: .some($0)) },
+                onNudge: { onNudgeMarker(marker.id, $0) },
+                onRestamp: { onRestampMarker(marker.id) },
+                onClearTimestamp: { onClearMarkerTimestamp(marker.id) },
+                onDelete: { onDeleteMarker(marker.id) }
+            )
+            .equatable()
         }
     }
 
@@ -713,5 +668,92 @@ struct SidebarView: View {
         }
         .padding(18)
         .frame(width: 360)
+    }
+}
+
+/// A marker row's context menu. Compared by the data it shows, because SwiftUI closes any open submenu
+/// when it updates the menu, and the row itself is rebuilt whenever playback reaches another marker.
+private struct MarkerContextMenu: View, Equatable {
+    let marker: Marker
+    let sections: [ScoreSection]
+    let hasActiveRecording: Bool
+    let isMapped: Bool
+    let canRestampCurrentTime: Bool
+
+    let onInspect: () -> Void
+    let onSetSection: (UUID?) -> Void
+    let onNudge: (Double) -> Void
+    let onRestamp: () -> Void
+    let onClearTimestamp: () -> Void
+    let onDelete: () -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.marker == rhs.marker
+            && lhs.sections == rhs.sections
+            && lhs.hasActiveRecording == rhs.hasActiveRecording
+            && lhs.isMapped == rhs.isMapped
+            && lhs.canRestampCurrentTime == rhs.canRestampCurrentTime
+    }
+
+    var body: some View {
+        Button("Edit / Inspect Marker…") {
+            onInspect()
+        }
+
+        if !sections.isEmpty {
+            Menu("Section") {
+                Button {
+                    onSetSection(nil)
+                } label: {
+                    if marker.sectionID == nil {
+                        Label("None", systemImage: "checkmark")
+                    } else {
+                        Text("None")
+                    }
+                }
+                Divider()
+                ForEach(sections.sorted { $0.sortOrder < $1.sortOrder }) { section in
+                    Button {
+                        onSetSection(section.id)
+                    } label: {
+                        if marker.sectionID == section.id {
+                            Label(section.name, systemImage: "checkmark")
+                        } else {
+                            Text(section.name)
+                        }
+                    }
+                }
+            }
+        }
+
+        if hasActiveRecording {
+            Divider()
+
+            if isMapped {
+                Menu("Nudge Timestamp") {
+                    Button("-1.0s") { onNudge(-1.0) }
+                    Button("-0.5s") { onNudge(-0.5) }
+                    Button("+0.5s") { onNudge(0.5) }
+                    Button("+1.0s") { onNudge(1.0) }
+                }
+            }
+
+            Button(isMapped ? "Re-stamp to Current Time" : "Bind to Current Time") {
+                onRestamp()
+            }
+            .disabled(!canRestampCurrentTime)
+
+            if isMapped {
+                Button("Clear Timestamp (This Recording)") {
+                    onClearTimestamp()
+                }
+            }
+        }
+
+        Divider()
+
+        Button("Delete Marker", role: .destructive) {
+            onDelete()
+        }
     }
 }

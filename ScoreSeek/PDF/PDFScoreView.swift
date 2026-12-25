@@ -419,7 +419,7 @@ struct PDFScoreView: NSViewRepresentable {
                         activeRecording: ctx.activeRecording,
                         currentTimestamp: ctx.currentTimestamp,
                         canRestampCurrentTime: ctx.canRestampCurrentTime,
-                        currentPlaybackSummary: ctx.currentPlaybackSummary,
+                        currentPlaybackSummary: { ctx.currentPlaybackSummary },
                         onSaveLabelAndSection: { label, sectionID in
                             self?.callbacks.onEditMarkerLabelAndSection(markerID, label, sectionID)
                         },
