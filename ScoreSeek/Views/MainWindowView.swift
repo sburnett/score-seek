@@ -359,23 +359,17 @@ struct MainWindowView: View {
         }
 
         ToolbarItemGroup(placement: .primaryAction) {
-            Button {
-                isAddMarkerMode.toggle()
-            } label: {
+            Toggle(isOn: $isAddMarkerMode) {
                 Label("Add Marker", systemImage: isAddMarkerMode ? "mappin.circle.fill" : "mappin.and.ellipse")
             }
-            .tint(isAddMarkerMode ? Color.accentColor : nil)
-            .buttonStyle(.bordered)
+            .toggleStyle(.button)
             .disabled(libraryStore.activeScore == nil)
             .help("Toggle Add / Sync Marker Mode (A). You can also Option-click anytime.")
 
-            Button {
-                session.isAutoFollowEnabled.toggle()
-            } label: {
+            Toggle(isOn: $session.isAutoFollowEnabled) {
                 Label("Follow", systemImage: session.isAutoFollowEnabled ? "location.fill" : "location")
             }
-            .tint(session.isAutoFollowEnabled ? Color.accentColor : nil)
-            .buttonStyle(.bordered)
+            .toggleStyle(.button)
             .disabled(libraryStore.activeScore == nil)
             .help("Toggle Auto-Follow PDF Scrolling (F)")
 
