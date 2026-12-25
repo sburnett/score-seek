@@ -468,6 +468,10 @@ struct MainWindowView: View {
             onBindMarker: { markerID in
                 bindOrRestampMarker(id: markerID)
             },
+            onSyncMarker: { markerID in
+                session.syncClickBlockReason ?? bindOrRestampMarker(id: markerID)
+            },
+            canBindMarkers: { session.currentStampTarget != nil },
             onDropMarker: { markerID, kind, region in
                 libraryStore.setMarkerRegion(
                     id: markerID,
@@ -509,9 +513,10 @@ struct MainWindowView: View {
         )
     }
 
-    /// Captures the timestamp at mouse-down; the returned closure names and saves the marker once drawn.
+    /// Captures the timestamp at mouse-down if playing; the returned closure names and saves the marker once drawn.
     private func beginMarkerPlacement() -> (MarkerRegion) -> Void {
-        let captured = session.currentStampTarget
+        let captured = session.placementStampTarget
+        let unmappedReason = session.placementUnmappedReason
         let capturedSummary: String? = captured.map { target in
             let timeStr = TimeFormatting.format(target.timeSeconds, includeTenths: true)
             if let rec = session.activeRecording,
@@ -523,14 +528,20 @@ struct MainWindowView: View {
         }
 
         return { region in
-            nameMarker(in: region, captured: captured, capturedSummary: capturedSummary)
+            nameMarker(
+                in: region,
+                captured: captured,
+                capturedSummary: capturedSummary,
+                unmappedReason: unmappedReason
+            )
         }
     }
 
     private func nameMarker(
         in region: MarkerRegion,
         captured: (recordingID: UUID, track: Track, timeSeconds: Double)?,
-        capturedSummary: String?
+        capturedSummary: String?,
+        unmappedReason: String
     ) {
         guard let score = libraryStore.activeScore else { return }
 
@@ -553,6 +564,7 @@ struct MainWindowView: View {
                 sections: score.sections,
                 initialSectionID: defaultSectionID,
                 capturedTimestampSummary: capturedSummary,
+                unmappedReason: unmappedReason,
                 onCommit: { enteredLabel, sectionID in
                     draftPlacement = nil
                     let timestamp = captured.map {

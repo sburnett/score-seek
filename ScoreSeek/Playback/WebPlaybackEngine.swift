@@ -310,7 +310,7 @@ final class WebPlaybackEngine: NSObject {
         }
     }
 
-    fileprivate func handleBridgeMessage(_ body: Any) {
+    func handleBridgeMessage(_ body: Any) {
         guard let payload = body as? [String: Any],
               let type = payload["type"] as? String
         else {

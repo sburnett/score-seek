@@ -92,6 +92,25 @@ final class ScoreSessionController {
         return nil
     }
 
+    /// The time to give a newly placed marker, or `nil` while paused so a score can be marked up before syncing it.
+    /// Explicit binding (Option-click, "Re-stamp Now") uses `currentStampTarget`, which also works while paused.
+    var placementStampTarget: (recordingID: UUID, track: Track, timeSeconds: Double)? {
+        playbackEngine.isPlaying ? currentStampTarget : nil
+    }
+
+    /// Why a newly placed marker gets no timestamp.
+    var placementUnmappedReason: String {
+        if playbackEngine.isAdPlaying { return "ad playing" }
+        return currentStampTarget == nil ? "no active track" : "paused"
+    }
+
+    /// Explains why a plain click in Add / Sync Marker mode can't bind a marker, or `nil` when ready.
+    /// Requires playback so a stray click while marking up a paused score doesn't assign a bogus time.
+    var syncClickBlockReason: String? {
+        if let stampBlockReason { return stampBlockReason }
+        return playbackEngine.isPlaying ? nil : "Paused. Play to sync with a click, or Option-click to bind to current time."
+    }
+
     var currentStampSummary: String? {
         guard let target = currentStampTarget, let recording = activeRecording else { return nil }
         let formatted = TimeFormatting.format(target.timeSeconds, includeTenths: true)

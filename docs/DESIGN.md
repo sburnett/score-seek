@@ -45,7 +45,7 @@ The application uses a single main window structured with a collapsible left sid
 |    [B]  p.3  T1 1:42 |              +-------+                                   |
 |    [C]  p.5  Unmapped|                                                          |
 |                      |                     + - - - +                            |
-| v II. Adagio         |                     :   C   :  <-- Unmapped (dimmed)     |
+| v II. Adagio         |                     :   C   :  <-- Unmapped (orange)     |
 |    [1]  p.12 T2 0:04 |                     + - - - +                            |
 |                      |                                                          |
 | [+ Section]          |                                                          |
@@ -89,7 +89,7 @@ A lightweight **Manage Recordings** popover/sheet allows renaming recordings, ad
   - **Option-drag** a rectangle anywhere on a PDF page, **or**
   - Toggle **"Add Marker" mode** in the toolbar (`A`) so a plain drag on empty PDF space draws a marker.
   - A click without a drag places a default-sized rectangle (24×24 pt).
-- **Timestamp Capture**: On **mouse-down**, before the rectangle is drawn, the app captures the current `(trackId, currentTime)` if a recording is active and loaded, so time spent drawing doesn't delay the timestamp. (If no recording is active yet, the marker is still created as an unmapped score marker.)
+- **Timestamp Capture**: On **mouse-down**, before the rectangle is drawn, the app captures the current `(trackId, currentTime)` if the active recording is playing, so time spent drawing doesn't delay the timestamp. While paused, or if no recording is active yet, the marker is created unmapped. This supports marking up a whole score first and syncing it afterwards.
 - **Inline Naming Popover**: Anchors to the newly drawn marker on mouse-up with a focused text field, prefilled with any text the PDF has inside the rectangle (e.g., a printed rehearsal letter):
   - Pressing **Return** saves the marker. Leaving the text empty assigns a smart auto-label (incrementing the previous marker's pattern: e.g., `A` → `B`, `14` → `15`, or `M1` → `M2`).
   - Pressing **Escape** cancels placement and removes the draft marker.
@@ -100,18 +100,20 @@ A lightweight **Manage Recordings** popover/sheet allows renaming recordings, ad
 - **Visual states**:
   - **Mapped (active recording)**: Light accent-color tint with a thin solid border.
   - **Active (currently playing / most recently passed)**: Stronger accent-color tint with a thick border.
-  - **Unmapped (not yet timestamped for the active recording)**: Faint gray tint with a dashed border, signaling that the marker exists on the score (e.g., from another recording) and can be synced to the active recording.
+  - **Unmapped (not yet timestamped for the active recording)**: Orange tint with a dashed border (visible against grayscale scores, and distinct from the default blue accent with red/green color blindness), signaling that the marker exists on the score (e.g., from another recording) and can be synced to the active recording.
 - **Sizing**: Rectangles are fixed to the page and scale with zoom.
 
 #### Seeking & Multi-Recording Syncing
 - **Clicking a mapped marker**: Seeks playback to the marker's `(trackId, timeSeconds)` while **preserving the current play/pause state** (if paused, playback moves to that timestamp and remains paused; if playing, playback continues from the new timestamp).
 - **Binding an unmapped marker**:
-  - **Option-click** an unmapped marker (or normal-click it while **Add/Sync Marker mode** is active) to immediately bind it to the active recording's current `(trackId, currentTime)`.
-  - This makes syncing a second recording effortless: play the new recording and click each dimmed marker on the score as the music arrives at it.
+  - **Option-click** an unmapped marker (or normal-click it while **Add/Sync Marker mode** is active and the recording is playing) to immediately bind it to the active recording's current `(trackId, currentTime)`.
+  - Normal-clicking an unmapped marker in Add/Sync Marker mode while paused shows a hint instead, so stray clicks while marking up a score don't assign bogus times. Option-click works even while paused.
+- **Re-stamping a mapped marker**: **Option-click** overwrites its timestamp with the current time. While Option is held over a mapped marker, the cursor becomes an arrow with a clock badge as a warning, in place of the move/resize cursors (Option-drag still moves or resizes). It is only shown when a stamp is possible, e.g., not during an ad.
+  - This makes syncing a second recording effortless: play the new recording and click each orange marker on the score as the music arrives at it.
   - Normal-clicking an unmapped marker outside Sync/Add mode does not accidentally overwrite anything; it shows a subtle hint tooltip (`Option-click to bind to current time`).
 
 #### Repositioning & Fine-Tuning
-- **Reposition / Resize**: While in **Add/Edit Marker mode**, or with **Option** held at any time, drag the middle of a marker to move it, or an edge or corner to resize it. The cursor shows which of these a drag would do.
+- **Reposition / Resize**: While in **Add/Edit Marker mode**, or with **Option** held at any time, drag the middle of a marker to move it, or an edge or corner to resize it. The cursor shows which of these a drag would do, except when holding Option over a mapped marker (see below).
 - **Right-Click Context Menu / Inspector Popover**:
   - **Rename / Change Section**
   - **Nudge Timestamp** (for active recording): `-1.0s`, `-0.5s`, `+0.5s`, `+1.0s`, or direct numeric `mm:ss.d` entry.
@@ -456,7 +458,7 @@ Rather than rasterizing markers into PDF annotations (which would mutate the use
    - Limiting rendered marker views to `visiblePages` ensures smooth 60–120fps scrolling even on 300-page orchestral scores with hundreds of markers.
 3. Each visible marker's frame is computed by converting its page rectangle with `pdfView.convert(pageRect, from: page)`.
 4. **Input Handling in `ScorePDFView`**:
-   - **Normal click on a marker rectangle**: Handled directly by the marker view → seeks to marker (if mapped) or shows hint / binds (if unmapped + Sync mode).
+   - **Normal click on a marker rectangle**: Handled directly by the marker view → seeks to marker (if mapped) or shows hint / binds (if unmapped + Sync mode + playing).
    - **Option-click on an unmapped marker**: Immediately binds that marker to the active recording's current `(trackId, currentTime)`.
    - **Option-drag on the PDF canvas (or plain drag when Add Marker mode is active)**: Intercepted in `ScorePDFView.mouseDown(with:)` before `PDFView`'s text selection. It runs its own event-tracking loop until mouse-up, because PDFKit's subviews can otherwise take the drag events. The rectangle is cropped to the page it started on, and an `NSPopover` (hosting a SwiftUI naming view) is then anchored to it.
    - **Dragging a marker** (in Add/Edit mode or Option-drag): Moving keeps the size, can cross to another visible page, and is clamped inside it; resizing stays on the marker's page. Both commit a normalized region on `mouseUp`.
@@ -504,6 +506,7 @@ If the PDF has text inside the rectangle, the field is prefilled with it instead
 | Edge Case | Handling |
 | :--- | :--- |
 | **User clicks marker while paused** | Seeks audio (switching tracks if needed) and stays paused. |
+| **User places marker while paused** | Marker is created unmapped; can be bound later by clicking it in Sync mode during playback, or via Option-click. |
 | **User places marker before adding any recording** | Marker is created as an unmapped score marker; can be bound later via Option-click or Sync mode. |
 | **User is on YouTube Music ad during playback** | `isAd == true` suspends active-marker tracking and shows an `"Ad playing…"` indicator; placing a marker creates it unmapped rather than recording an ad timestamp. |
 | **Track finishes while playing** | Bridge detects `ended` / near-end, suppresses YTM autoplay, and loads next track in Recording at `0:00` playing. At the end of the final track, stops cleanly at end of track. |
@@ -582,7 +585,7 @@ score-seek/
 
 4. **Phase 4 — Multi-Recording Sync, Playback Bar & Practice Controls**
    - Implement `PlaybackBarView` (scrubbing, speed selector, `±5s`, prev/next marker, recording & track switchers, keyboard shortcuts).
-   - Implement unmapped-marker rendering (dimmed outline) and Option-click / Sync-mode binding for additional recordings.
+   - Implement unmapped-marker rendering (dashed orange) and Option-click / Sync-mode binding for additional recordings.
    - Implement active marker highlighting, toggleable Auto-Follow PDF scrolling, and seamless recording switching.
 
 5. **Phase 5 — Album/Playlist Import & Hardening**
@@ -607,6 +610,6 @@ score-seek/
 - Sign in to YouTube Music, quit and relaunch app → verify session persists without re-login.
 - Import a 4-movement symphony PDF (e.g., 100+ pages):
   - Add Recording 1 from a 4-track YouTube Music album; place markers across multiple movements; verify automatic track progression at movement end and cross-track seeking.
-  - Add Recording 2 from a single full-symphony YouTube video; verify all Recording 1 markers appear dimmed/unmapped, bind several via Option-click while listening, and verify switching between Recording 1 and Recording 2 jumps smoothly to the matching rehearsal mark.
+  - Add Recording 2 from a single full-symphony YouTube video; verify all Recording 1 markers appear orange/unmapped, bind several via Option-click while listening, and verify switching between Recording 1 and Recording 2 jumps smoothly to the matching rehearsal mark.
   - Verify clicking any marker while paused seeks without starting playback; verify clicking while playing continues playing from the new position.
   - Rename the PDF file in Finder while the app is closed, relaunch → verify bookmark resolution still opens the PDF; move/delete it → verify "Relocate PDF…" recovers cleanly.

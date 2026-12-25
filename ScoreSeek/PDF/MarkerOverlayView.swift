@@ -12,7 +12,11 @@ struct MarkerDisplayItem: Equatable {
 final class MarkerOverlayView: NSView {
     var onSelectMappedMarker: ((UUID) -> Void)?
     var onBindMarker: ((UUID, NSView) -> Void)?
+    /// A plain click on an unmapped marker in Add / Sync Marker mode.
+    var onSyncMarker: ((UUID, NSView) -> Void)?
     var onUnmappedHint: ((UUID, NSView) -> Void)?
+    /// Whether binding a marker would currently succeed. Asked whenever the cursor is chosen.
+    var canBindMarkers: (() -> Bool)?
     /// Reports the marker's final frame in overlay coordinates.
     var onDropMarker: ((UUID, MarkerDragKind, CGRect) -> Void)?
     var onInspectMarker: ((UUID, NSView) -> Void)?
@@ -177,14 +181,13 @@ final class MarkerOverlayView: NSView {
     }
 
     private func wireMarkerCallbacks(_ markerView: MarkerRegionView) {
+        markerView.canBind = { [weak self] in self?.canBindMarkers?() ?? false }
         markerView.onLeftClick = { [weak self] id, isMapped, isOptionHeld, isAddMode, view in
             guard let self else { return }
-            if isOptionHeld && !isMapped {
-                self.onBindMarker?(id, view)
-            } else if isOptionHeld && isMapped {
+            if isOptionHeld {
                 self.onBindMarker?(id, view)
             } else if isAddMode && !isMapped {
-                self.onBindMarker?(id, view)
+                self.onSyncMarker?(id, view)
             } else if isMapped {
                 self.onSelectMappedMarker?(id)
             } else {
@@ -239,8 +242,10 @@ final class MarkerRegionView: NSView {
     var onDragBegan: ((UUID) -> Void)?
     var onDragEnded: ((UUID, MarkerDragKind, CGRect) -> Void)?
     var onContextMenuRequested: ((UUID, NSView) -> NSMenu?)?
+    var canBind: (() -> Bool)?
 
     private var style: VisualStyle = .mapped
+    private var isMapped: Bool { style == .mapped || style == .active }
     private var isAddMarkerMode: Bool = false
 
     private var mouseDownPointInSuperview: CGPoint?
@@ -332,9 +337,11 @@ final class MarkerRegionView: NSView {
             borderColor = NSColor.controlAccentColor.withAlphaComponent(0.6)
             lineWidth = 1.0
         case .unmapped:
-            fillColor = NSColor.systemGray.withAlphaComponent(0.12)
-            borderColor = NSColor.systemGray.withAlphaComponent(0.8)
-            lineWidth = 1.0
+            // Orange stands out from grayscale scores and from the default blue accent, including with
+            // red/green color blindness. The dashes keep it distinct from similar accent colors.
+            fillColor = NSColor.systemOrange.withAlphaComponent(0.22)
+            borderColor = NSColor.systemOrange
+            lineWidth = 1.5
             isDashed = true
         case .draft:
             fillColor = NSColor.controlAccentColor.withAlphaComponent(0.2)
@@ -388,12 +395,63 @@ final class MarkerRegionView: NSView {
 
     // MARK: - Mouse & Context Menu Handling
 
-    /// The cursor for what a drag or click starting at `point` would do.
+    /// The cursor for what a drag or click starting at `point` would do. Overwriting a timestamp takes
+    /// priority over moving and resizing, because a click anywhere on the marker does it.
     func cursor(at point: CGPoint, optionHeld: Bool) -> NSCursor {
         if style == .draft { return .arrow }
+        if optionHeld, isMapped, canBind?() == true { return Self.restampCursor }
         guard isAddMarkerMode || optionHeld else { return .pointingHand }
         return Self.resizeCursor(for: resizeEdges(at: point)) ?? .openHand
     }
+
+    /// An arrow with a clock badge, shown when a click would overwrite the marker's timestamp.
+    static let restampCursor: NSCursor = {
+        let arrow = NSCursor.arrow
+        let arrowSize = arrow.image.size
+        let hotSpot = arrow.hotSpot
+        let badgeSize: CGFloat = 18
+        // Flipped coordinates, like the hot spot: the badge sits below and to the right of the arrow's tip.
+        let badge = NSRect(x: hotSpot.x + 10, y: hotSpot.y + 12, width: badgeSize, height: badgeSize)
+        let size = NSSize(width: max(arrowSize.width, badge.maxX + 1), height: max(arrowSize.height, badge.maxY + 1))
+        let symbol = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: "Overwrite timestamp")?
+            .withSymbolConfiguration(
+                NSImage.SymbolConfiguration(pointSize: 11, weight: .bold)
+                    .applying(NSImage.SymbolConfiguration(paletteColors: [.black]))
+            )
+
+        let image = NSImage(size: size, flipped: true) { _ in
+            arrow.image.draw(
+                in: NSRect(origin: .zero, size: arrowSize),
+                from: .zero,
+                operation: .sourceOver,
+                fraction: 1,
+                respectFlipped: true,
+                hints: nil
+            )
+            let circle = NSBezierPath(ovalIn: badge.insetBy(dx: 0.5, dy: 0.5))
+            NSColor.white.setFill()
+            circle.fill()
+            NSColor.black.setStroke()
+            circle.stroke()
+            if let symbol {
+                symbol.draw(
+                    in: NSRect(
+                        x: badge.midX - symbol.size.width / 2,
+                        y: badge.midY - symbol.size.height / 2,
+                        width: symbol.size.width,
+                        height: symbol.size.height
+                    ),
+                    from: .zero,
+                    operation: .sourceOver,
+                    fraction: 1,
+                    respectFlipped: true,
+                    hints: nil
+                )
+            }
+            return true
+        }
+        return NSCursor(image: image, hotSpot: hotSpot)
+    }()
 
     static func resizeCursor(for edges: MarkerEdges) -> NSCursor? {
         if edges.isEmpty { return nil }
@@ -478,7 +536,6 @@ final class MarkerRegionView: NSView {
             return
         }
 
-        let isMapped = (style == .mapped || style == .active)
         onLeftClick?(markerID, isMapped, optionHeldOnDown, isAddMarkerMode, self)
     }
 

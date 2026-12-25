@@ -56,6 +56,8 @@ struct MarkerNamingPopoverView: View {
     let sections: [ScoreSection]
     let initialSectionID: UUID?
     let capturedTimestampSummary: String?
+    /// Shown when there is no captured timestamp.
+    let unmappedReason: String
     let onCommit: (String, UUID?) -> Void
     let onCancel: () -> Void
 
@@ -69,6 +71,7 @@ struct MarkerNamingPopoverView: View {
         sections: [ScoreSection],
         initialSectionID: UUID?,
         capturedTimestampSummary: String?,
+        unmappedReason: String,
         onCommit: @escaping (String, UUID?) -> Void,
         onCancel: @escaping () -> Void
     ) {
@@ -77,6 +80,7 @@ struct MarkerNamingPopoverView: View {
         self.sections = sections
         self.initialSectionID = initialSectionID
         self.capturedTimestampSummary = capturedTimestampSummary
+        self.unmappedReason = unmappedReason
         self.onCommit = onCommit
         self.onCancel = onCancel
         _labelText = State(initialValue: initialLabel)
@@ -109,7 +113,7 @@ struct MarkerNamingPopoverView: View {
                 Image(systemName: capturedTimestampSummary != nil ? "clock.fill" : "clock")
                     .font(.caption)
                     .foregroundStyle(capturedTimestampSummary != nil ? Color.accentColor : .secondary)
-                Text(capturedTimestampSummary ?? "Unmapped (no active track)")
+                Text(capturedTimestampSummary ?? "Unmapped (\(unmappedReason))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

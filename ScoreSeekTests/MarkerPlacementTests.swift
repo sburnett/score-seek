@@ -109,6 +109,35 @@ final class MarkerPlacementTests: XCTestCase {
         XCTAssertTrue(placements.isEmpty)
     }
 
+    func testMarkerClickActions() throws {
+        func action(isMapped: Bool, addMode: Bool, option: Bool = false) throws -> [String] {
+            pdfView.isAddMarkerMode = addMode
+            let marker = Marker(label: "A", pageIndex: 0, normalizedX: 0.5, normalizedY: 0.5)
+            pdfView.updateMarkers(
+                [MarkerDisplayItem(marker: marker, isMapped: isMapped, isActive: false, tooltip: "A")],
+                draft: nil
+            )
+            var actions: [String] = []
+            let overlay = pdfView.markerOverlay
+            overlay.onBindMarker = { _, _ in actions.append("bind") }
+            overlay.onSyncMarker = { _, _ in actions.append("sync") }
+            overlay.onSelectMappedMarker = { _ in actions.append("seek") }
+            overlay.onUnmappedHint = { _, _ in actions.append("hint") }
+            let view = try XCTUnwrap(overlay.markerView(for: marker.id))
+            try click(
+                atWindowPoint: view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil),
+                modifiers: option ? .option : []
+            )
+            return actions
+        }
+
+        XCTAssertEqual(try action(isMapped: false, addMode: true), ["sync"])
+        XCTAssertEqual(try action(isMapped: true, addMode: true), ["seek"])
+        XCTAssertEqual(try action(isMapped: false, addMode: false), ["hint"])
+        XCTAssertEqual(try action(isMapped: false, addMode: true, option: true), ["bind"])
+        XCTAssertEqual(try action(isMapped: true, addMode: true, option: true), ["bind"])
+    }
+
     func testClickPlacesDefaultSizedRectangle() throws {
         try click(at: blankPoint, modifiers: .option)
         let rect = try pageRect(XCTUnwrap(placements.first))
@@ -191,6 +220,40 @@ final class MarkerPlacementTests: XCTestCase {
         }
     }
 
+    func testCursorWarnsWhenClickWouldOverwriteTimestamp() throws {
+        let r = try region(CGRect(x: 40, y: 40, width: 50, height: 30))
+        let marker = Marker(label: "A", pageIndex: 0, normalizedX: r.normalizedX, normalizedY: r.normalizedY, size: r.size)
+        var canBind = true
+        pdfView.markerOverlay.canBindMarkers = { canBind }
+
+        func show(mapped: Bool, active: Bool = false) {
+            pdfView.updateMarkers(
+                [MarkerDisplayItem(marker: marker, isMapped: mapped, isActive: active, tooltip: "A")],
+                draft: nil
+            )
+        }
+        func cursor(_ x: CGFloat, option: Bool) throws -> NSCursor? {
+            pdfView.cursor(atWindowPoint: try windowPoint(CGPoint(x: x, y: 55)), optionHeld: option)
+        }
+
+        let restamp = MarkerRegionView.restampCursor
+        for addMode in [false, true] {
+            pdfView.isAddMarkerMode = addMode
+            for active in [false, true] {
+                show(mapped: true, active: active)
+                XCTAssertEqual(try cursor(65, option: true), restamp)
+                XCTAssertEqual(try cursor(42, option: true), restamp, "Edges re-stamp on click too")
+                XCTAssertNotEqual(try cursor(65, option: false), restamp)
+            }
+            show(mapped: false)
+            XCTAssertEqual(try cursor(65, option: true), .openHand, "Nothing to overwrite")
+        }
+
+        show(mapped: true)
+        canBind = false
+        XCTAssertEqual(try cursor(65, option: true), .openHand, "Click would be blocked")
+    }
+
     func testMouseMoveOverMarkerEdgeSetsResizeCursor() throws {
         pdfView.isAddMarkerMode = true
         let r = try region(CGRect(x: 40, y: 40, width: 50, height: 30))
@@ -234,6 +297,7 @@ final class MarkerPlacementTests: XCTestCase {
             sections: [],
             initialSectionID: nil,
             capturedTimestampSummary: nil,
+            unmappedReason: "paused",
             onCommit: { _, _ in },
             onCancel: { cancelled = true }
         )

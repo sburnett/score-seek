@@ -256,10 +256,13 @@ final class ScorePDFView: PDFView {
     // MARK: - Overlay Synchronization
 
     func updateMarkers(_ items: [MarkerDisplayItem], draft: MarkerRegion?) {
+        let itemsChanged = items != currentItems
         currentItems = items
         currentDraft = draft
         ensureOverlayOnTop()
         repositionOverlay()
+        // Stamping a marker changes what the next click would do, even when the mouse is still.
+        if itemsChanged { refreshCursor() }
     }
 
     /// Shows the draft rectangle right away instead of waiting for SwiftUI to pass the draft back

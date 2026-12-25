@@ -9,6 +9,10 @@ struct PDFMarkerCallbacks {
     var onSelectMappedMarker: (UUID) -> Void
     /// Attempts to bind/re-stamp a marker; returns an error message if binding is currently blocked.
     var onBindMarker: (UUID) -> String?
+    /// Like `onBindMarker`, but for a plain click in Add / Sync Marker mode, which is blocked while paused.
+    var onSyncMarker: (UUID) -> String?
+    /// Whether `onBindMarker` would currently succeed.
+    var canBindMarkers: () -> Bool
     var onDropMarker: (UUID, MarkerDragKind, MarkerRegion) -> Void
     var onEditMarkerLabelAndSection: (UUID, String, UUID?) -> Void
     var onNudgeTimestamp: (UUID, Double) -> Void
@@ -88,6 +92,7 @@ final class PDFViewerController {
         sections: [ScoreSection],
         initialSectionID: UUID?,
         capturedTimestampSummary: String?,
+        unmappedReason: String,
         onCommit: @escaping (String, UUID?) -> Void,
         onCancel: @escaping () -> Void
     ) {
@@ -107,6 +112,7 @@ final class PDFViewerController {
                     sections: sections,
                     initialSectionID: initialSectionID,
                     capturedTimestampSummary: capturedTimestampSummary,
+                    unmappedReason: unmappedReason,
                     onCommit: { label, sectionID in
                         didCommit = true
                         pdfView.closeActivePopover()
@@ -274,21 +280,30 @@ struct PDFScoreView: NSViewRepresentable {
             overlay.onSelectMappedMarker = { [weak self] id in
                 self?.callbacks.onSelectMappedMarker(id)
             }
-            overlay.onBindMarker = { [weak self, weak pdfView] id, anchorView in
-                guard let self else { return }
-                if let errorMessage = self.callbacks.onBindMarker(id), let pdfView {
-                    pdfView.showPopover(
-                        content: {
-                            Text(errorMessage)
-                                .font(.caption)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: 260, alignment: .leading)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
-                        },
-                        relativeTo: anchorView,
-                        behavior: .transient
-                    )
+            let showBindError = { [weak pdfView] (message: String, anchorView: NSView) in
+                guard let pdfView else { return }
+                pdfView.showPopover(
+                    content: {
+                        Text(message)
+                            .font(.caption)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: 260, alignment: .leading)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                    },
+                    relativeTo: anchorView,
+                    behavior: .transient
+                )
+            }
+            overlay.onBindMarker = { [weak self] id, anchorView in
+                if let message = self?.callbacks.onBindMarker(id) {
+                    showBindError(message, anchorView)
+                }
+            }
+            overlay.canBindMarkers = { [weak self] in self?.callbacks.canBindMarkers() ?? false }
+            overlay.onSyncMarker = { [weak self] id, anchorView in
+                if let message = self?.callbacks.onSyncMarker(id) {
+                    showBindError(message, anchorView)
                 }
             }
             overlay.onUnmappedHint = { [weak pdfView] _, anchorView in
