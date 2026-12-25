@@ -11,6 +11,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
 struct SidebarView: View {
     @Bindable var libraryStore: LibraryStore
     @Binding var selectedTab: SidebarTab
+    let width: CGFloat
     let activeRecording: Recording?
     let activeMarkerID: UUID?
     let canRestampCurrentTime: Bool
@@ -66,7 +67,7 @@ struct SidebarView: View {
                 libraryPane
             }
         }
-        .frame(width: 270)
+        .frame(width: width)
         .background(.background)
         .onChange(of: markerSearchFocusTrigger) { _, _ in
             selectedTab = .markers

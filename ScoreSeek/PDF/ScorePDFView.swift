@@ -103,12 +103,27 @@ final class ScorePDFView: PDFView {
         cursorTrackingArea = area
     }
 
+    /// Whether the point is on a panel divider, whose grab area covers the edge of the score. Tracking areas
+    /// ignore that, so without this check the score would override the divider's cursor.
+    private func isOverPanelDivider(_ windowPoint: CGPoint) -> Bool {
+        guard let frameView = window?.contentView?.superview else { return false }
+        return frameView.hitTest(frameView.convert(windowPoint, from: nil)) is PanelDividerHandleView
+    }
+
     override func mouseMoved(with event: NSEvent) {
+        if isOverPanelDivider(event.locationInWindow) {
+            isShowingOwnCursor = false
+            return
+        }
         super.mouseMoved(with: event)
         applyCursor(atWindowPoint: event.locationInWindow, optionHeld: event.modifierFlags.contains(.option))
     }
 
     override func cursorUpdate(with event: NSEvent) {
+        if isOverPanelDivider(event.locationInWindow) {
+            isShowingOwnCursor = false
+            return
+        }
         super.cursorUpdate(with: event)
         applyCursor(atWindowPoint: event.locationInWindow, optionHeld: event.modifierFlags.contains(.option))
     }

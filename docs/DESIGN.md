@@ -57,6 +57,8 @@ The application uses a single main window structured with a collapsible left sid
 
 When the **Web Player Drawer** is toggled open, it slides in as a resizable right-side panel (or sheet/split drawer) displaying the live `WKWebView` pointed at YouTube Music or YouTube, paired with a slim action bar at its top (`[Back] [URL / Home] [+ Add Current Track] [+ Add Current Album/Playlist]`).
 
+Drag the inner edge of the sidebar or the drawer to resize it, or double-click the edge to restore the standard width. Widths are remembered between launches, and are limited so that the score always keeps some space. If the window is too narrow for both panels, the drawer shrinks first, then the sidebar.
+
 ### 2.2 Score Library & PDF Management
 - **Library View**: Accessible by toggling the left sidebar to **Library** or via the toolbar **Score Switcher** popover. Lists all scores with title, composer (optional), recording count, and marker count.
 - **Adding a Score**: Choose a PDF via `NSOpenPanel` (or drag-and-drop a PDF onto the window). Creates a new `Score` whose default title is the PDF filename without extension.
@@ -553,6 +555,7 @@ score-seek/
 │   └── Views/
 │       ├── MainWindowView.swift
 │       ├── MarkerLabelView.swift       # Marker label rectangle in the sidebar
+│       ├── PanelDivider.swift          # Draggable edge that resizes a side panel
 │       ├── SidebarView.swift           # Marker List + Score Library toggle
 │       ├── PlaybackBarView.swift       # Native compact playback controls
 │       ├── YouTubeDrawerView.swift     # Toggleable YTM web drawer + action bar

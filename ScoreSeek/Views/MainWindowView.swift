@@ -36,6 +36,8 @@ private struct PendingClear {
 }
 
 struct MainWindowView: View {
+    static let minimumWidth: CGFloat = 960
+
     @Bindable var libraryStore: LibraryStore
     @Bindable var playbackEngine: WebPlaybackEngine
     @Bindable var pdfController: PDFViewerController
@@ -46,6 +48,9 @@ struct MainWindowView: View {
     @Binding var showAddURLSheet: Bool
     let markerSearchFocusTrigger: Int
 
+    // The widths last chosen by the user. Panels may be narrower while the window lacks space for them.
+    @AppStorage("sidebarWidth") private var requestedSidebarWidth = Double(PanelWidthLimits.sidebar.standard)
+    @AppStorage("webDrawerWidth") private var requestedDrawerWidth = Double(PanelWidthLimits.drawer.standard)
     @State private var sidebarTab: SidebarTab = .markers
     @State private var draftPlacement: MarkerRegion?
     @State private var isDropTargeted: Bool = false
@@ -55,49 +60,84 @@ struct MainWindowView: View {
     @State private var pendingRestamp: PendingRestamp?
     @State private var pendingClear: PendingClear?
 
+    private func shownPanelWidths(inWindowOfWidth windowWidth: CGFloat) -> PanelWidths {
+        PanelWidths(
+            sidebar: isSidebarVisible ? requestedSidebarWidth : nil,
+            drawer: isWebDrawerOpen ? requestedDrawerWidth : nil
+        ).fitted(inWindowOfWidth: windowWidth)
+    }
+
+    /// Remembers the widths of the panels that are showing. Both are saved, so that dragging one edge never
+    /// moves the other panel's.
+    private func savePanelWidths(_ widths: PanelWidths) {
+        if let sidebar = widths.sidebar { requestedSidebarWidth = sidebar }
+        if let drawer = widths.drawer { requestedDrawerWidth = drawer }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                if isSidebarVisible {
-                    SidebarView(
-                        libraryStore: libraryStore,
-                        selectedTab: $sidebarTab,
-                        activeRecording: session.activeRecording,
-                        activeMarkerID: session.activeMarkerID,
-                        canRestampCurrentTime: session.canStampCurrentTime,
-                        currentPlaybackSummary: { session.currentStampSummary },
-                        markerSearchFocusTrigger: markerSearchFocusTrigger,
-                        onFocusScore: { pdfController.focusScore() },
-                        onImportPDF: presentImportPDFPanel,
-                        onSelectScore: selectScore,
-                        onJumpToMarker: { marker in
-                            session.jumpToMarker(marker, pulse: true)
-                        },
-                        onRestampMarker: requestRestamp,
-                        onNudgeMarker: nudgeMarkerTimestamp,
-                        onSetExactMarkerTime: setExactMarkerTimestamp,
-                        onClearMarkerTimestamp: requestClearTimestamp,
-                        onDeleteMarker: { id in libraryStore.deleteMarker(id: id) }
+            GeometryReader { geometry in
+                let windowWidth = geometry.size.width
+                let panelWidths = shownPanelWidths(inWindowOfWidth: windowWidth)
+                HStack(spacing: 0) {
+                    if let sidebarWidth = panelWidths.sidebar {
+                        SidebarView(
+                            libraryStore: libraryStore,
+                            selectedTab: $sidebarTab,
+                            width: sidebarWidth,
+                            activeRecording: session.activeRecording,
+                            activeMarkerID: session.activeMarkerID,
+                            canRestampCurrentTime: session.canStampCurrentTime,
+                            currentPlaybackSummary: { session.currentStampSummary },
+                            markerSearchFocusTrigger: markerSearchFocusTrigger,
+                            onFocusScore: { pdfController.focusScore() },
+                            onImportPDF: presentImportPDFPanel,
+                            onSelectScore: selectScore,
+                            onJumpToMarker: { marker in
+                                session.jumpToMarker(marker, pulse: true)
+                            },
+                            onRestampMarker: requestRestamp,
+                            onNudgeMarker: nudgeMarkerTimestamp,
+                            onSetExactMarkerTime: setExactMarkerTimestamp,
+                            onClearMarkerTimestamp: requestClearTimestamp,
+                            onDeleteMarker: { id in libraryStore.deleteMarker(id: id) }
+                        )
+                        PanelDivider(
+                            label: "Sidebar Width",
+                            edge: .leading,
+                            width: sidebarWidth,
+                            onResize: { width in
+                                savePanelWidths(panelWidths.resizingSidebar(to: width, inWindowOfWidth: windowWidth))
+                            },
+                            onReset: { requestedSidebarWidth = PanelWidthLimits.sidebar.standard }
+                        )
+                    }
+
+                    pdfViewport
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+
+                    if let drawerWidth = panelWidths.drawer {
+                        PanelDivider(
+                            label: "Web Player Width",
+                            edge: .trailing,
+                            width: drawerWidth,
+                            onResize: { width in
+                                savePanelWidths(panelWidths.resizingDrawer(to: width, inWindowOfWidth: windowWidth))
+                            },
+                            onReset: { requestedDrawerWidth = PanelWidthLimits.drawer.standard }
+                        )
+                    }
+
+                    YouTubeDrawerView(
+                        engine: playbackEngine,
+                        openWidth: panelWidths.drawer,
+                        statusMessage: drawerStatusMessage,
+                        onAddCurrentTrack: addCurrentTrackFromDrawer,
+                        onAddCurrentPlaylist: importCurrentPlaylistFromDrawer,
+                        onClose: { isWebDrawerOpen = false }
                     )
-                    Divider()
                 }
-
-                pdfViewport
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-
-                if isWebDrawerOpen {
-                    Divider()
-                }
-
-                YouTubeDrawerView(
-                    engine: playbackEngine,
-                    isOpen: isWebDrawerOpen,
-                    statusMessage: drawerStatusMessage,
-                    onAddCurrentTrack: addCurrentTrackFromDrawer,
-                    onAddCurrentPlaylist: importCurrentPlaylistFromDrawer,
-                    onClose: { isWebDrawerOpen = false }
-                )
             }
 
             Divider()
@@ -133,7 +173,7 @@ struct MainWindowView: View {
                 onAddCurrentTrackToRecording: addCurrentTrackFromDrawer
             )
         }
-        .frame(minWidth: 960, minHeight: 640)
+        .frame(minWidth: Self.minimumWidth, minHeight: 640)
         .overlay {
             if isDropTargeted {
                 RoundedRectangle(cornerRadius: 10)

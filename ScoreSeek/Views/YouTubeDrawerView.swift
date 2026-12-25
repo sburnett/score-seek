@@ -34,11 +34,14 @@ struct PersistentWebViewHost: NSViewRepresentable {
 
 struct YouTubeDrawerView: View {
     let engine: WebPlaybackEngine
-    let isOpen: Bool
+    /// The drawer's width, or `nil` while it's collapsed.
+    let openWidth: CGFloat?
     var statusMessage: String? = nil
     let onAddCurrentTrack: () -> Void
     let onAddCurrentPlaylist: () -> Void
     let onClose: () -> Void
+
+    private var isOpen: Bool { openWidth != nil }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -65,7 +68,7 @@ struct YouTubeDrawerView: View {
             PersistentWebViewHost(webView: engine.webView)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: isOpen ? 460 : 1)
+        .frame(width: openWidth ?? 1)
         .frame(maxHeight: isOpen ? .infinity : 1)
         .opacity(isOpen ? 1 : 0)
         .allowsHitTesting(isOpen)
