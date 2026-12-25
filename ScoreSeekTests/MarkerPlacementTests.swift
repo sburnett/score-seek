@@ -324,6 +324,76 @@ final class MarkerPlacementTests: XCTestCase {
         XCTAssertEqual(NSCursor.current, MarkerRegionView.resizeCursor(for: .left))
     }
 
+    /// PDFKit shows a pointing hand over images, and each page of a scanned score is one big image.
+    func testHandCursorIsOnlyShownOverMarkersInScannedScore() throws {
+        pdfView.document = try makeScannedPDF()
+        pdfView.layoutSubtreeIfNeeded()
+
+        func cursorAfterMoving(to pagePoint: CGPoint) throws -> NSCursor {
+            pdfView.mouseMoved(with: try XCTUnwrap(NSEvent.mouseEvent(
+                with: .mouseMoved,
+                location: try windowPoint(pagePoint),
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 0,
+                clickCount: 0,
+                pressure: 0
+            )))
+            return NSCursor.current
+        }
+
+        // PDFKit notices images asynchronously, so give a hand time to appear.
+        let deadline = Date().addingTimeInterval(1)
+        while Date() < deadline {
+            XCTAssertEqual(try cursorAfterMoving(to: blankPoint), .arrow)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        }
+
+        // Markers are only laid out once their page is visible, which the wait above ensures.
+        let r = try region(CGRect(x: 40, y: 40, width: 50, height: 30))
+        let marker = Marker(label: "A", pageIndex: 0, normalizedX: r.normalizedX, normalizedY: r.normalizedY, size: r.size)
+        pdfView.updateMarkers(
+            [MarkerDisplayItem(marker: marker, isMapped: true, isActive: false, tooltip: "A")],
+            draft: nil
+        )
+        XCTAssertEqual(try cursorAfterMoving(to: CGPoint(x: 65, y: 55)), .pointingHand)
+        XCTAssertEqual(try cursorAfterMoving(to: blankPoint), .arrow, "After leaving the marker")
+    }
+
+    func testPDFKitCursorsAreKeptForTextAndLinks() {
+        pdfView.setCursorFor([.pageArea, .textArea, .imageArea])
+        XCTAssertEqual(NSCursor.current, .iBeam)
+        pdfView.setCursorFor([.pageArea, .linkArea, .imageArea])
+        XCTAssertEqual(NSCursor.current, .pointingHand)
+    }
+
+    private func makeScannedPDF() throws -> PDFDocument {
+        let bitmap = try XCTUnwrap(CGContext(
+            data: nil,
+            width: 200,
+            height: 200,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        bitmap.setFillColor(.white)
+        bitmap.fill(CGRect(x: 0, y: 0, width: 200, height: 200))
+        let image = try XCTUnwrap(bitmap.makeImage())
+
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 300, height: 200)
+        let consumer = try XCTUnwrap(CGDataConsumer(data: data))
+        let context = try XCTUnwrap(CGContext(consumer: consumer, mediaBox: &box, nil))
+        context.beginPDFPage(nil)
+        context.draw(image, in: box)
+        context.endPDFPage()
+        context.closePDF()
+        return try XCTUnwrap(PDFDocument(data: data as Data))
+    }
+
     func testResizeCannotInvertMarker() {
         let frame = CGRect(x: 10, y: 10, width: 40, height: 30)
         XCTAssertEqual(

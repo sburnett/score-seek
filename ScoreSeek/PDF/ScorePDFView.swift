@@ -137,8 +137,14 @@ final class ScorePDFView: PDFView {
             cursor.set()
             isShowingOwnCursor = true
         } else {
-            super.setCursorFor(area)
+            setPDFKitCursor(for: area)
         }
+    }
+
+    /// PDFKit shows a pointing hand over images, which would cover every page of a scanned score.
+    /// Ignore them, so that a hand means something is clickable.
+    private func setPDFKitCursor(for area: PDFAreaOfInterest) {
+        super.setCursorFor(area.subtracting(.imageArea))
     }
 
     /// The cursor for markers and drawing, or `nil` where PDFKit should choose.
@@ -162,7 +168,7 @@ final class ScorePDFView: PDFView {
             isShowingOwnCursor = true
         } else if isShowingOwnCursor {
             isShowingOwnCursor = false
-            super.setCursorFor(areaOfInterest(for: convert(windowPoint, from: nil)))
+            setPDFKitCursor(for: areaOfInterest(for: convert(windowPoint, from: nil)))
         }
     }
 
