@@ -200,6 +200,57 @@ final class ActiveMarkerTests: XCTestCase {
         XCTAssertNil(nextAfterC)
     }
 
+    func testPreviousAndNextMappedMarkerFollowsTimestampOrderOverCoordinates() {
+        // mB is slightly higher on page 0 than mA, so coordinate order is [mB, mA],
+        // while timestamp order is [mA (10s), mB (20s), mC (T2 5s)].
+        let mA = Marker(label: "A", pageIndex: 0, normalizedX: 0.20, normalizedY: 0.43)
+        let mB = Marker(label: "B", pageIndex: 0, normalizedX: 0.75, normalizedY: 0.41)
+        let mC = Marker(label: "C", pageIndex: 1, normalizedX: 0.30, normalizedY: 0.20)
+
+        let t1 = Track(title: "I", videoID: "aaaaaaaaaaa", source: .youtubeMusic)
+        let t2 = Track(title: "II", videoID: "bbbbbbbbbbb", source: .youtubeMusic)
+        let rec = Recording(
+            name: "Rec",
+            tracks: [t1, t2],
+            timestamps: [
+                mA.id: MarkerTimestamp(trackID: t1.id, timeSeconds: 10.0),
+                mB.id: MarkerTimestamp(trackID: t1.id, timeSeconds: 20.0),
+                mC.id: MarkerTimestamp(trackID: t2.id, timeSeconds: 5.0)
+            ]
+        )
+        let score = Score(
+            title: "Timestamp Nav",
+            pdfReference: PDFFileReference(bookmarkData: nil, lastKnownPath: "/tmp/nav.pdf"),
+            markers: [mC, mB, mA],
+            recordings: [rec]
+        )
+
+        XCTAssertEqual(
+            ScoreSessionController.resolveNextMappedMarker(
+                score: score, recording: rec, activeMarkerID: mA.id, currentTrackID: t1.id, currentTime: 12.0
+            )?.id,
+            mB.id
+        )
+        XCTAssertEqual(
+            ScoreSessionController.resolveNextMappedMarker(
+                score: score, recording: rec, activeMarkerID: mB.id, currentTrackID: t1.id, currentTime: 22.0
+            )?.id,
+            mC.id
+        )
+        XCTAssertEqual(
+            ScoreSessionController.resolvePreviousMappedMarker(
+                score: score, recording: rec, activeMarkerID: mC.id, currentTrackID: t2.id, currentTime: 8.0
+            )?.id,
+            mB.id
+        )
+        XCTAssertEqual(
+            ScoreSessionController.resolvePreviousMappedMarker(
+                score: score, recording: rec, activeMarkerID: mB.id, currentTrackID: t1.id, currentTime: 22.0
+            )?.id,
+            mA.id
+        )
+    }
+
     func testSecondRecordingAddTrackEnablesStampingAndReportsBlockReasonWhenEmpty() throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("score-seek-session-\(UUID().uuidString)", isDirectory: true)

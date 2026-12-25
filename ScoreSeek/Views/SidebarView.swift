@@ -229,7 +229,7 @@ struct SidebarView: View {
 
     private func filteredMarkers(in score: Score) -> [Marker] {
         let query = markerSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let sorted = score.sortedMarkers
+        let sorted = score.sortedMarkers(for: activeRecording)
         guard !query.isEmpty else { return sorted }
         let sectionNames = Dictionary(uniqueKeysWithValues: score.sections.map { ($0.id, $0.name) })
         return sorted.filter { marker in

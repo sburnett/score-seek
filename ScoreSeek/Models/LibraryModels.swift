@@ -93,19 +93,96 @@ struct Score: Codable, Identifiable, Equatable {
         self.updatedAt = updatedAt
     }
 
-    var sortedMarkers: [Marker] {
-        markers.sorted { lhs, rhs in
-            if lhs.pageIndex != rhs.pageIndex {
-                return lhs.pageIndex < rhs.pageIndex
-            }
-            if lhs.normalizedY != rhs.normalizedY {
-                return lhs.normalizedY < rhs.normalizedY
-            }
-            if lhs.normalizedX != rhs.normalizedX {
-                return lhs.normalizedX < rhs.normalizedX
-            }
-            return lhs.id.uuidString < rhs.id.uuidString
+    static func compareMarkersByCoordinates(_ lhs: Marker, _ rhs: Marker) -> Bool {
+        if lhs.pageIndex != rhs.pageIndex {
+            return lhs.pageIndex < rhs.pageIndex
         }
+        if lhs.normalizedY != rhs.normalizedY {
+            return lhs.normalizedY < rhs.normalizedY
+        }
+        if lhs.normalizedX != rhs.normalizedX {
+            return lhs.normalizedX < rhs.normalizedX
+        }
+        return lhs.id.uuidString < rhs.id.uuidString
+    }
+
+    /// Markers ordered strictly by page coordinates (page, top-to-bottom, left-to-right).
+    var sortedMarkers: [Marker] {
+        markers.sorted(by: Self.compareMarkersByCoordinates)
+    }
+
+    /// Markers ordered by timestamp in `recording` (track order, then playback time),
+    /// falling back to page coordinates when timestamps aren't available.
+    func sortedMarkers(for recording: Recording?) -> [Marker] {
+        guard let recording else {
+            return sortedMarkers
+        }
+
+        var trackOrder: [UUID: Int] = [:]
+        trackOrder.reserveCapacity(recording.tracks.count)
+        for (index, track) in recording.tracks.enumerated() where trackOrder[track.id] == nil {
+            trackOrder[track.id] = index
+        }
+
+        var mapped: [(marker: Marker, trackIndex: Int, timeSeconds: Double)] = []
+        var unmapped: [Marker] = []
+        mapped.reserveCapacity(markers.count)
+        unmapped.reserveCapacity(markers.count)
+
+        for marker in markers {
+            if let ts = recording.timestamps[marker.id],
+               let trackIndex = trackOrder[ts.trackID] {
+                mapped.append((marker, trackIndex, ts.timeSeconds))
+            } else {
+                unmapped.append(marker)
+            }
+        }
+
+        mapped.sort { lhs, rhs in
+            if lhs.trackIndex != rhs.trackIndex {
+                return lhs.trackIndex < rhs.trackIndex
+            }
+            if lhs.timeSeconds != rhs.timeSeconds {
+                return lhs.timeSeconds < rhs.timeSeconds
+            }
+            return Self.compareMarkersByCoordinates(lhs.marker, rhs.marker)
+        }
+
+        if unmapped.isEmpty {
+            return mapped.map(\.marker)
+        }
+
+        unmapped.sort(by: Self.compareMarkersByCoordinates)
+
+        if mapped.isEmpty {
+            return unmapped
+        }
+
+        // Merge timestamp-ordered mapped markers with coordinate-ordered unmapped markers
+        // using page coordinates so mapped markers strictly stay in timestamp order while
+        // unmapped markers stay in coordinate order near their natural page position.
+        var merged: [Marker] = []
+        merged.reserveCapacity(mapped.count + unmapped.count)
+        var mi = 0
+        var ui = 0
+        while mi < mapped.count && ui < unmapped.count {
+            if Self.compareMarkersByCoordinates(mapped[mi].marker, unmapped[ui]) {
+                merged.append(mapped[mi].marker)
+                mi += 1
+            } else {
+                merged.append(unmapped[ui])
+                ui += 1
+            }
+        }
+        while mi < mapped.count {
+            merged.append(mapped[mi].marker)
+            mi += 1
+        }
+        while ui < unmapped.count {
+            merged.append(unmapped[ui])
+            ui += 1
+        }
+        return merged
     }
 }
 

@@ -436,7 +436,7 @@ final class ScoreSessionController {
     ) -> (track: Track, timeSeconds: Double)? {
         guard !toRecording.tracks.isEmpty else { return nil }
         let tracksByID = Dictionary(uniqueKeysWithValues: toRecording.tracks.map { ($0.id, $0) })
-        let orderedMarkers = score.sortedMarkers
+        let orderedMarkers = score.sortedMarkers(for: fromRecording)
 
         // 1. Determine anchor marker M.
         var anchorMarkerID = currentActiveMarkerID
@@ -479,7 +479,7 @@ final class ScoreSessionController {
         currentTime: Double
     ) -> Marker? {
         let validTrackIDs = Set(recording.tracks.map(\.id))
-        let mappedOrdered = score.sortedMarkers.filter { marker in
+        let mappedOrdered = score.sortedMarkers(for: recording).filter { marker in
             guard let ts = recording.timestamps[marker.id] else { return false }
             return validTrackIDs.contains(ts.trackID)
         }
@@ -513,7 +513,7 @@ final class ScoreSessionController {
         currentTime: Double
     ) -> Marker? {
         let validTrackIDs = Set(recording.tracks.map(\.id))
-        let mappedOrdered = score.sortedMarkers.filter { marker in
+        let mappedOrdered = score.sortedMarkers(for: recording).filter { marker in
             guard let ts = recording.timestamps[marker.id] else { return false }
             return validTrackIDs.contains(ts.trackID)
         }
