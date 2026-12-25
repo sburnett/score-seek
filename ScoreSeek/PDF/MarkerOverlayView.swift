@@ -32,24 +32,31 @@ final class MarkerOverlayView: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.clear.cgColor
+        configureOverlay()
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
+        configureOverlay()
+    }
+
+    private func configureOverlay() {
         wantsLayer = true
+        clipsToBounds = true
+        layer?.masksToBounds = true
         layer?.backgroundColor = NSColor.clear.cgColor
     }
 
     /// Pass through all clicks on empty space so PDFView handles scrolling, text selection,
-    /// and Option-click marker placement directly.
+    /// and Option-click marker placement directly. Never hit-test clipped portions outside bounds.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, alphaValue > 0 else { return nil }
+        let pointInSelf = superview.map { convert(point, from: $0) }
+            ?? NSPoint(x: point.x - frame.origin.x, y: point.y - frame.origin.y)
+        guard bounds.contains(pointInSelf) else { return nil }
         for subview in subviews.reversed() {
-            let localPoint = subview.convert(point, from: superview)
-            if subview.bounds.contains(localPoint) {
-                return subview.hitTest(localPoint) ?? subview
+            if let hit = subview.hitTest(pointInSelf) {
+                return hit
             }
         }
         return nil
@@ -111,6 +118,9 @@ final class MarkerOverlayView: NSView {
                 let viewPt = pdfView.convert(pdfPt, from: page)
                 let overlayPt = convert(viewPt, from: pdfView)
                 pill.centerAt(overlayPt)
+                pill.isHidden = !pill.frame.intersects(bounds)
+            } else {
+                pill.isHidden = false
             }
         }
 
@@ -145,6 +155,7 @@ final class MarkerOverlayView: NSView {
             let viewPt = pdfView.convert(pdfPt, from: page)
             let overlayPt = convert(viewPt, from: pdfView)
             pill.centerAt(overlayPt)
+            pill.isHidden = !pill.frame.intersects(bounds)
         } else if let existingDraft = draftPillView {
             existingDraft.removeFromSuperview()
             draftPillView = nil

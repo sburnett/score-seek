@@ -48,6 +48,7 @@ final class ScorePDFView: PDFView {
         maxScaleFactor = Self.maxZoomFactor
         backgroundColor = NSColor.controlBackgroundColor
         postsFrameChangedNotifications = true
+        clipsToBounds = true
 
         markerOverlay.frame = bounds
         markerOverlay.autoresizingMask = [.width, .height]
@@ -97,13 +98,24 @@ final class ScorePDFView: PDFView {
     }
 
     func repositionOverlay() {
-        markerOverlay.frame = bounds
+        markerOverlay.frame = overlayFrame()
         markerOverlay.repositionPills(
             in: self,
             items: currentItems,
             draftPlacement: currentDraft,
             isAddMarkerMode: isAddMarkerMode
         )
+    }
+
+    private func overlayFrame() -> NSRect {
+        if let scrollView = findEnclosingScrollView(in: self) {
+            let clipFrame = convert(scrollView.contentView.frame, from: scrollView)
+            let clipped = bounds.intersection(clipFrame)
+            if !clipped.isNull && !clipped.isEmpty {
+                return clipped
+            }
+        }
+        return bounds
     }
 
     func resolveDropPoint(_ overlayPoint: CGPoint) -> (pageIndex: Int, normalizedX: Double, normalizedY: Double)? {

@@ -48,6 +48,7 @@ struct MainWindowView: View {
 
                 pdfViewport
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
 
                 if isWebDrawerOpen {
                     Divider()
