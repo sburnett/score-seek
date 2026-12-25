@@ -1,0 +1,727 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct MainWindowView: View {
+    @Bindable var libraryStore: LibraryStore
+    @Bindable var playbackEngine: WebPlaybackEngine
+    @Bindable var pdfController: PDFViewerController
+    @Bindable var session: ScoreSessionController
+    @Binding var isSidebarVisible: Bool
+    @Binding var isWebDrawerOpen: Bool
+    @Binding var isAddMarkerMode: Bool
+    @Binding var showAddURLSheet: Bool
+    let markerSearchFocusTrigger: Int
+
+    @State private var sidebarTab: SidebarTab = .markers
+    @State private var draftPlacement: DraftMarkerPlacement?
+    @State private var isDropTargeted: Bool = false
+    @State private var showManageRecordingsSheet: Bool = false
+    @State private var pendingPlaylistImport: PlaylistImportDraft?
+    @State private var drawerStatusMessage: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                if isSidebarVisible {
+                    SidebarView(
+                        libraryStore: libraryStore,
+                        selectedTab: $sidebarTab,
+                        activeRecording: session.activeRecording,
+                        activeMarkerID: session.activeMarkerID,
+                        canRestampCurrentTime: session.currentStampTarget != nil,
+                        currentPlaybackSummary: session.currentStampSummary,
+                        markerSearchFocusTrigger: markerSearchFocusTrigger,
+                        onImportPDF: presentImportPDFPanel,
+                        onSelectScore: selectScore,
+                        onJumpToMarker: { marker in
+                            session.jumpToMarker(marker, pulse: true)
+                        },
+                        onRestampMarker: { id in _ = bindOrRestampMarker(id: id) },
+                        onNudgeMarker: nudgeMarkerTimestamp,
+                        onSetExactMarkerTime: setExactMarkerTimestamp,
+                        onClearMarkerTimestamp: clearMarkerTimestamp,
+                        onDeleteMarker: { id in libraryStore.deleteMarker(id: id) }
+                    )
+                    Divider()
+                }
+
+                pdfViewport
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if isWebDrawerOpen {
+                    Divider()
+                }
+
+                YouTubeDrawerView(
+                    engine: playbackEngine,
+                    isOpen: isWebDrawerOpen,
+                    statusMessage: drawerStatusMessage,
+                    onAddCurrentTrack: addCurrentTrackFromDrawer,
+                    onAddCurrentPlaylist: importCurrentPlaylistFromDrawer,
+                    onClose: { isWebDrawerOpen = false }
+                )
+            }
+
+            Divider()
+
+            PlaybackBarView(
+                engine: playbackEngine,
+                activeScore: libraryStore.activeScore,
+                activeRecording: session.activeRecording,
+                activeTrackID: session.resolvedActiveTrack?.id,
+                canJumpPreviousMarker: session.canJumpPreviousMarker,
+                canJumpNextMarker: session.canJumpNextMarker,
+                isAddMarkerMode: isAddMarkerMode,
+                isDrawerOpen: $isWebDrawerOpen,
+                onSelectRecording: { id in
+                    session.switchRecording(to: id)
+                },
+                onSelectTrack: { track in
+                    session.loadTrack(track, seekTo: 0, shouldPlay: playbackEngine.isPlaying)
+                },
+                onTogglePlayPause: {
+                    session.togglePlayPause()
+                },
+                onPreviousMarker: {
+                    session.jumpToPreviousMappedMarker()
+                },
+                onNextMarker: {
+                    session.jumpToNextMappedMarker()
+                },
+                onAddTrackByURL: openAddURLSheet,
+                onManageRecordings: {
+                    showManageRecordingsSheet = true
+                },
+                onAddCurrentTrackToRecording: addCurrentTrackFromDrawer
+            )
+        }
+        .frame(minWidth: 960, minHeight: 640)
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8]))
+                    .background(Color.accentColor.opacity(0.08))
+                    .padding(12)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted, perform: handleFileDrop)
+        .toolbar {
+            toolbarContent
+        }
+        .sheet(isPresented: $showAddURLSheet) {
+            AddRecordingFromURLSheet(
+                hasActiveRecording: session.activeRecording != nil,
+                defaultRecordingNumber: (libraryStore.activeScore?.recordings.count ?? 0) + 1,
+                onImportSingleTrack: { track, recordingName, createNew, sourceURL in
+                    showAddURLSheet = false
+                    if createNew || session.activeRecording == nil {
+                        session.createRecording(name: recordingName, sourceURL: sourceURL, tracks: [track])
+                    } else {
+                        session.appendTracksToActiveRecording([track], defaultRecordingName: recordingName)
+                        session.loadTrack(track, seekTo: 0, shouldPlay: false)
+                    }
+                },
+                onExtractedPlaylist: { draft in
+                    showAddURLSheet = false
+                    DispatchQueue.main.async {
+                        pendingPlaylistImport = draft
+                    }
+                },
+                onOpenInWebPlayer: { url in
+                    showAddURLSheet = false
+                    isWebDrawerOpen = true
+                    playbackEngine.navigate(to: url)
+                },
+                onCancel: {
+                    showAddURLSheet = false
+                }
+            )
+        }
+        .sheet(item: $pendingPlaylistImport) { draft in
+            PlaylistImportConfirmationSheet(
+                draft: draft,
+                hasActiveRecording: session.activeRecording != nil,
+                defaultRecordingNumber: (libraryStore.activeScore?.recordings.count ?? 0) + 1,
+                onConfirm: { name, createNew, tracks in
+                    pendingPlaylistImport = nil
+                    if createNew || session.activeRecording == nil {
+                        session.createRecording(
+                            name: name,
+                            sourceURL: draft.sourceURL?.absoluteString,
+                            tracks: tracks
+                        )
+                    } else {
+                        session.appendTracksToActiveRecording(tracks, defaultRecordingName: name)
+                    }
+                },
+                onCancel: {
+                    pendingPlaylistImport = nil
+                }
+            )
+        }
+        .sheet(isPresented: $showManageRecordingsSheet) {
+            ManageRecordingsSheet(
+                libraryStore: libraryStore,
+                session: session,
+                onDismiss: { showManageRecordingsSheet = false }
+            )
+        }
+        .onAppear {
+            if libraryStore.activeScore == nil {
+                sidebarTab = .library
+            }
+            session.syncForActiveScore()
+            if playbackEngine.currentURL == nil {
+                playbackEngine.openYouTubeMusicHome()
+            }
+        }
+        .onChange(of: libraryStore.activeScore?.id) { _, newID in
+            draftPlacement = nil
+            pdfController.closePopover()
+            if newID == nil {
+                sidebarTab = .library
+            }
+            session.syncForActiveScore()
+        }
+        .onChange(of: playbackEngine.currentTime) { _, _ in
+            session.refreshActiveMarker(allowAutoFollow: true)
+        }
+        .onChange(of: playbackEngine.currentVideoID) { _, _ in
+            session.refreshActiveMarker(allowAutoFollow: true)
+        }
+        .onChange(of: playbackEngine.isAdPlaying) { _, _ in
+            session.refreshActiveMarker(allowAutoFollow: false)
+        }
+        .onChange(of: libraryStore.activeScore?.markers) { _, _ in
+            session.refreshActiveMarker(allowAutoFollow: false)
+        }
+        .onChange(of: libraryStore.activeScore?.recordings) { _, _ in
+            session.refreshActiveMarker(allowAutoFollow: false)
+        }
+    }
+
+    // MARK: - Toolbar
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        ToolbarItemGroup(placement: .navigation) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    isSidebarVisible.toggle()
+                }
+            } label: {
+                Label("Toggle Sidebar", systemImage: "sidebar.left")
+            }
+            .help("Toggle Sidebar (⌥⌘S)")
+
+            Menu {
+                if libraryStore.sortedScoreSummaries.isEmpty {
+                    Text("No Scores in Library")
+                } else {
+                    ForEach(libraryStore.sortedScoreSummaries) { summary in
+                        Button {
+                            selectScore(summary.id)
+                        } label: {
+                            if summary.id == libraryStore.activeScore?.id {
+                                Label(summary.title, systemImage: "checkmark")
+                            } else {
+                                Text(summary.title)
+                            }
+                        }
+                    }
+                }
+                Divider()
+                Button("Import PDF Score…", action: presentImportPDFPanel)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "doc.richtext")
+                    Text(libraryStore.activeScore?.title ?? "Select Score")
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: 220, alignment: .leading)
+            }
+            .help("Switch Score")
+        }
+
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button {
+                isAddMarkerMode.toggle()
+            } label: {
+                Label("Add Marker", systemImage: isAddMarkerMode ? "mappin.circle.fill" : "mappin.and.ellipse")
+            }
+            .tint(isAddMarkerMode ? Color.accentColor : nil)
+            .buttonStyle(.bordered)
+            .disabled(libraryStore.activeScore == nil)
+            .help("Toggle Add / Sync Marker Mode (A). You can also Option-click anytime.")
+
+            Button {
+                session.isAutoFollowEnabled.toggle()
+            } label: {
+                Label("Follow", systemImage: session.isAutoFollowEnabled ? "location.fill" : "location")
+            }
+            .tint(session.isAutoFollowEnabled ? Color.accentColor : nil)
+            .buttonStyle(.bordered)
+            .disabled(libraryStore.activeScore == nil)
+            .help("Toggle Auto-Follow PDF Scrolling (F)")
+
+            Picker("Display Mode", selection: Binding(
+                get: { libraryStore.activeScore?.viewState.displayMode ?? .continuous },
+                set: { newMode in
+                    libraryStore.updateActiveScoreViewState { $0.displayMode = newMode }
+                }
+            )) {
+                Image(systemName: "doc")
+                    .tag(PDFDisplayStyle.singlePage)
+                    .help("Single Page (⌘1)")
+                Image(systemName: "doc.text.below.ecg")
+                    .tag(PDFDisplayStyle.continuous)
+                    .help("Continuous Scroll (⌘2)")
+                Image(systemName: "book")
+                    .tag(PDFDisplayStyle.twoPageSpread)
+                    .help("Two-Page Spread (⌘3)")
+            }
+            .pickerStyle(.segmented)
+            .disabled(libraryStore.activeScore == nil)
+
+            ControlGroup {
+                Button {
+                    pdfController.zoomOut()
+                } label: {
+                    Image(systemName: "minus.magnifyingglass")
+                }
+                .help("Zoom Out (⌘-)")
+
+                Button {
+                    pdfController.fitWidth()
+                } label: {
+                    Text("\(Int((pdfController.zoomFactor * 100).rounded()))%")
+                        .font(.caption.monospacedDigit())
+                        .frame(minWidth: 38)
+                }
+                .help("Fit Width (⌘0)")
+
+                Button {
+                    pdfController.zoomIn()
+                } label: {
+                    Image(systemName: "plus.magnifyingglass")
+                }
+                .help("Zoom In (⌘+)")
+            }
+            .disabled(libraryStore.activeScore == nil)
+
+            Button {
+                isWebDrawerOpen.toggle()
+            } label: {
+                Label("Web Player", systemImage: isWebDrawerOpen ? "sidebar.right" : "music.note.tv")
+            }
+            .help("Toggle YouTube Music Web Player Drawer (W)")
+        }
+    }
+
+    // MARK: - PDF Viewport
+
+    @ViewBuilder
+    private var pdfViewport: some View {
+        if let score = libraryStore.activeScore {
+            switch libraryStore.activePDFStatus {
+            case .resolved(let url, _):
+                ZStack(alignment: .bottomTrailing) {
+                    PDFScoreView(
+                        scoreID: score.id,
+                        pdfURL: url,
+                        displayStyle: score.viewState.displayMode,
+                        savedZoomFactor: score.viewState.zoomFactor,
+                        savedPageIndex: score.viewState.lastPageIndex,
+                        isAddMarkerMode: isAddMarkerMode,
+                        markerItems: markerDisplayItems(for: score),
+                        draftPlacement: draftPlacement,
+                        controller: pdfController,
+                        callbacks: pdfMarkerCallbacks,
+                        onZoomChanged: { zoom in
+                            libraryStore.updateActiveScoreViewState { $0.zoomFactor = zoom }
+                        },
+                        onPageChanged: { pageIndex in
+                            libraryStore.updateActiveScoreViewState { $0.lastPageIndex = pageIndex }
+                        }
+                    )
+
+                    HStack(spacing: 8) {
+                        if isAddMarkerMode {
+                            Label("Add / Sync Mode — Click to place or bind", systemImage: "mappin.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(Color.accentColor, in: Capsule())
+                        }
+
+                        if pdfController.pageCount > 0 {
+                            Text("p. \(pdfController.currentPageIndex + 1) / \(pdfController.pageCount)")
+                                .font(.caption.monospacedDigit())
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(.regularMaterial, in: Capsule())
+                        }
+                    }
+                    .padding(12)
+                }
+                .overlay {
+                    if let error = pdfController.loadError {
+                        missingPDFBanner(
+                            title: "Could Not Open PDF",
+                            message: error
+                        )
+                    }
+                }
+
+            case .missing(let lastKnownPath):
+                missingPDFBanner(
+                    title: "PDF File Missing",
+                    message: "Could not locate \"\(URL(fileURLWithPath: lastKnownPath).lastPathComponent)\" at \(lastKnownPath). Your recordings and markers are intact."
+                )
+
+            case nil:
+                ProgressView("Loading score…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else {
+            emptyLibraryState
+        }
+    }
+
+    private var emptyLibraryState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "music.quarternote.3")
+                .font(.system(size: 44))
+                .foregroundStyle(.secondary)
+            Text("Welcome to score-seek")
+                .font(.title2.weight(.semibold))
+            Text("Import a sheet music PDF (or drag and drop one onto this window) to get started.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 360)
+            Button("Import PDF Score…", action: presentImportPDFPanel)
+                .buttonStyle(.borderedProminent)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding()
+    }
+
+    private func missingPDFBanner(title: String, message: String) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: "doc.questionmark")
+                .font(.system(size: 38))
+                .foregroundStyle(.orange)
+            Text(title)
+                .font(.title3.weight(.semibold))
+            Text(message)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 440)
+            Button("Relocate PDF…", action: presentRelocatePDFPanel)
+                .buttonStyle(.borderedProminent)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding()
+        .background(.background)
+    }
+
+    // MARK: - Marker Display & Callbacks
+
+    private func markerDisplayItems(for score: Score) -> [MarkerDisplayItem] {
+        let recording = session.activeRecording
+        let activeID = session.activeMarkerID
+        return score.markers.map { marker in
+            let ts = recording?.timestamps[marker.id]
+            let tooltip: String
+            if let ts, let recording {
+                if recording.tracks.count > 1,
+                   let trackIdx = recording.tracks.firstIndex(where: { $0.id == ts.trackID }) {
+                    tooltip = "\(marker.label) — T\(trackIdx + 1) \(TimeFormatting.format(ts.timeSeconds))"
+                } else {
+                    tooltip = "\(marker.label) — \(TimeFormatting.format(ts.timeSeconds))"
+                }
+            } else {
+                tooltip = "\(marker.label) — Option-click to bind to current time"
+            }
+
+            return MarkerDisplayItem(
+                marker: marker,
+                isMapped: ts != nil,
+                isActive: marker.id == activeID,
+                tooltip: tooltip
+            )
+        }
+    }
+
+    private var pdfMarkerCallbacks: PDFMarkerCallbacks {
+        PDFMarkerCallbacks(
+            onCanvasPlace: { pageIndex, nx, ny in
+                beginMarkerPlacement(pageIndex: pageIndex, normalizedX: nx, normalizedY: ny)
+            },
+            onSelectMappedMarker: { markerID in
+                session.seekToMarker(id: markerID)
+            },
+            onBindMarker: { markerID in
+                bindOrRestampMarker(id: markerID)
+            },
+            onDropMarker: { markerID, pageIndex, nx, ny in
+                libraryStore.moveMarker(id: markerID, pageIndex: pageIndex, normalizedX: nx, normalizedY: ny)
+            },
+            onEditMarkerLabelAndSection: { markerID, label, sectionID in
+                libraryStore.updateMarker(id: markerID, label: label, sectionID: .some(sectionID))
+            },
+            onNudgeTimestamp: { markerID, delta in
+                nudgeMarkerTimestamp(id: markerID, delta: delta)
+            },
+            onSetExactTimestamp: { markerID, seconds in
+                setExactMarkerTimestamp(id: markerID, seconds: seconds)
+            },
+            onRestampMarker: { markerID in
+                _ = bindOrRestampMarker(id: markerID)
+            },
+            onClearTimestamp: { markerID in
+                clearMarkerTimestamp(id: markerID)
+            },
+            onDeleteMarker: { markerID in
+                libraryStore.deleteMarker(id: markerID)
+            },
+            resolveInspectorData: { markerID in
+                guard let score = libraryStore.activeScore,
+                      let marker = score.markers.first(where: { $0.id == markerID })
+                else { return nil }
+                return MarkerInspectorContext(
+                    marker: marker,
+                    sections: score.sections,
+                    activeRecording: session.activeRecording,
+                    currentTimestamp: session.activeRecording?.timestamps[markerID],
+                    canRestampCurrentTime: session.currentStampTarget != nil,
+                    currentPlaybackSummary: session.currentStampSummary
+                )
+            }
+        )
+    }
+
+    private func beginMarkerPlacement(pageIndex: Int, normalizedX: Double, normalizedY: Double) {
+        guard let score = libraryStore.activeScore else { return }
+
+        // Capture timestamp immediately at click time.
+        let captured = session.currentStampTarget
+        let capturedSummary: String? = captured.map { target in
+            let timeStr = TimeFormatting.format(target.timeSeconds, includeTenths: true)
+            if let rec = session.activeRecording,
+               rec.tracks.count > 1,
+               let idx = rec.tracks.firstIndex(where: { $0.id == target.track.id }) {
+                return "\(rec.name) • T\(idx + 1) \(timeStr)"
+            }
+            return "\(session.activeRecording?.name ?? "Recording") • \(timeStr)"
+        }
+
+        let preceding = AutoLabeler.precedingMarker(
+            in: score.markers,
+            pageIndex: pageIndex,
+            normalizedX: normalizedX,
+            normalizedY: normalizedY
+        )
+        let suggested = AutoLabeler.nextLabel(after: preceding?.label, totalMarkerCount: score.markers.count)
+        let defaultSectionID = preceding?.sectionID
+
+        draftPlacement = DraftMarkerPlacement(
+            pageIndex: pageIndex,
+            normalizedX: normalizedX,
+            normalizedY: normalizedY,
+            placeholderLabel: suggested
+        )
+
+        DispatchQueue.main.async {
+            pdfController.presentNamingPopover(
+                suggestedLabel: suggested,
+                sections: score.sections,
+                initialSectionID: defaultSectionID,
+                capturedTimestampSummary: capturedSummary,
+                onCommit: { enteredLabel, sectionID in
+                    draftPlacement = nil
+                    let timestamp = captured.map {
+                        MarkerTimestamp(trackID: $0.track.id, timeSeconds: $0.timeSeconds)
+                    }
+                    libraryStore.addMarker(
+                        label: enteredLabel,
+                        pageIndex: pageIndex,
+                        normalizedX: normalizedX,
+                        normalizedY: normalizedY,
+                        sectionID: sectionID,
+                        recordingID: captured?.recordingID,
+                        timestamp: timestamp
+                    )
+                    session.refreshActiveMarker(allowAutoFollow: false)
+                },
+                onCancel: {
+                    draftPlacement = nil
+                }
+            )
+        }
+    }
+
+    @discardableResult
+    private func bindOrRestampMarker(id markerID: UUID) -> String? {
+        guard let target = session.currentStampTarget else {
+            return session.stampBlockReason ?? "Unable to bind marker right now."
+        }
+        let ts = MarkerTimestamp(trackID: target.track.id, timeSeconds: target.timeSeconds)
+        libraryStore.setTimestamp(
+            forMarkerID: markerID,
+            inRecordingID: target.recordingID,
+            timestamp: ts,
+            actionName: "Stamp Marker"
+        )
+        session.refreshActiveMarker(allowAutoFollow: false)
+        return nil
+    }
+
+    private func nudgeMarkerTimestamp(id markerID: UUID, delta: Double) {
+        guard let recordingID = session.activeRecording?.id else { return }
+        libraryStore.nudgeTimestamp(forMarkerID: markerID, inRecordingID: recordingID, deltaSeconds: delta)
+    }
+
+    private func setExactMarkerTimestamp(id markerID: UUID, seconds: Double) {
+        guard let recording = session.activeRecording,
+              let existing = recording.timestamps[markerID]
+        else { return }
+        libraryStore.setTimestamp(
+            forMarkerID: markerID,
+            inRecordingID: recording.id,
+            timestamp: MarkerTimestamp(trackID: existing.trackID, timeSeconds: seconds),
+            actionName: "Edit Timestamp"
+        )
+    }
+
+    private func clearMarkerTimestamp(id markerID: UUID) {
+        guard let recordingID = session.activeRecording?.id else { return }
+        libraryStore.clearTimestamp(forMarkerID: markerID, inRecordingID: recordingID)
+    }
+
+    // MARK: - Add URL Sheet Trigger
+
+    private func openAddURLSheet() {
+        showAddURLSheet = true
+    }
+
+    // MARK: - Drawer Imports
+
+    private func showDrawerStatus(_ message: String) {
+        drawerStatusMessage = message
+        Task {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            if drawerStatusMessage == message {
+                drawerStatusMessage = nil
+            }
+        }
+    }
+
+    private func addCurrentTrackFromDrawer() {
+        guard libraryStore.activeScore != nil else {
+            showDrawerStatus("Open or import a PDF score first.")
+            return
+        }
+        Task {
+            guard let meta = await playbackEngine.getCurrentMetadata(), !meta.videoID.isEmpty else {
+                showDrawerStatus("No active track detected yet — start playing a track first.")
+                return
+            }
+            let title = meta.title.isEmpty ? meta.videoID : meta.title
+            let track = Track(
+                title: title,
+                videoID: meta.videoID,
+                source: meta.source,
+                durationSeconds: meta.duration > 0 ? meta.duration : nil
+            )
+            session.appendTracksToActiveRecording(
+                [track],
+                defaultRecordingName: meta.artist.isEmpty ? "Recording 1" : meta.artist
+            )
+            session.refreshActiveMarker(allowAutoFollow: false)
+            showDrawerStatus("Added \"\(title)\" to \(session.activeRecording?.name ?? "recording").")
+        }
+    }
+
+    private func importCurrentPlaylistFromDrawer() {
+        guard libraryStore.activeScore != nil else {
+            showDrawerStatus("Open or import a PDF score first.")
+            return
+        }
+        Task {
+            let info = await playbackEngine.extractPlaylistInfo()
+            guard !info.tracks.isEmpty else {
+                showDrawerStatus("No album or playlist tracklist found on this page.")
+                return
+            }
+            pendingPlaylistImport = PlaylistImportDraft(
+                suggestedName: info.title,
+                sourceURL: playbackEngine.currentURL,
+                tracks: info.tracks,
+                defaultCreateNewRecording: session.activeRecording != nil
+            )
+        }
+    }
+
+    // MARK: - Score & PDF Panels
+
+    private func selectScore(_ id: UUID) {
+        libraryStore.openScore(id: id)
+    }
+
+    private func presentImportPDFPanel() {
+        let panel = NSOpenPanel()
+        panel.title = "Import Sheet Music PDF"
+        panel.allowedContentTypes = [.pdf]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+
+        if panel.runModal() == .OK {
+            for url in panel.urls {
+                libraryStore.importPDF(at: url)
+            }
+        }
+    }
+
+    private func presentRelocatePDFPanel() {
+        let panel = NSOpenPanel()
+        panel.title = "Relocate Missing PDF"
+        panel.allowedContentTypes = [.pdf]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+
+        if panel.runModal() == .OK, let url = panel.url {
+            libraryStore.relocateActivePDF(to: url)
+        }
+    }
+
+    private func handleFileDrop(providers: [NSItemProvider]) -> Bool {
+        var accepted = false
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            accepted = true
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                let resolvedURL: URL?
+                if let data = item as? Data {
+                    resolvedURL = URL(dataRepresentation: data, relativeTo: nil)
+                } else if let url = item as? URL {
+                    resolvedURL = url
+                } else {
+                    resolvedURL = nil
+                }
+
+                guard let pdfURL = resolvedURL, pdfURL.pathExtension.lowercased() == "pdf" else {
+                    return
+                }
+                Task { @MainActor in
+                    libraryStore.importPDF(at: pdfURL)
+                }
+            }
+        }
+        return accepted
+    }
+}

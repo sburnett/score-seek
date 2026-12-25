@@ -1,0 +1,730 @@
+import AppKit
+import SwiftUI
+
+enum SidebarTab: String, CaseIterable, Identifiable {
+    case markers = "Markers"
+    case library = "Library"
+
+    var id: String { rawValue }
+}
+
+struct SidebarView: View {
+    @Bindable var libraryStore: LibraryStore
+    @Binding var selectedTab: SidebarTab
+    let activeRecording: Recording?
+    let activeMarkerID: UUID?
+    let canRestampCurrentTime: Bool
+    let currentPlaybackSummary: String?
+    let markerSearchFocusTrigger: Int
+
+    let onImportPDF: () -> Void
+    let onSelectScore: (UUID) -> Void
+    let onJumpToMarker: (Marker) -> Void
+    let onRestampMarker: (UUID) -> Void
+    let onNudgeMarker: (UUID, Double) -> Void
+    let onSetExactMarkerTime: (UUID, Double) -> Void
+    let onClearMarkerTimestamp: (UUID) -> Void
+    let onDeleteMarker: (UUID) -> Void
+
+    @State private var librarySearchText: String = ""
+    @State private var markerSearchText: String = ""
+    @FocusState private var isMarkerSearchFocused: Bool
+
+    @State private var collapsedSectionIDs: Set<UUID> = []
+    @State private var isUnsectionedCollapsed: Bool = false
+
+    @State private var editingScore: ScoreSummary?
+    @State private var editTitle: String = ""
+    @State private var editComposer: String = ""
+    @State private var scorePendingDelete: ScoreSummary?
+
+    @State private var showAddSectionSheet: Bool = false
+    @State private var newSectionName: String = ""
+    @State private var renamingSection: ScoreSection?
+    @State private var renameSectionText: String = ""
+    @State private var inspectingMarkerID: UUID?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Sidebar Section", selection: $selectedTab) {
+                ForEach(SidebarTab.allCases) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(10)
+
+            Divider()
+
+            switch selectedTab {
+            case .markers:
+                markersPane
+            case .library:
+                libraryPane
+            }
+        }
+        .frame(width: 270)
+        .background(.background)
+        .onChange(of: markerSearchFocusTrigger) { _, _ in
+            selectedTab = .markers
+            DispatchQueue.main.async {
+                isMarkerSearchFocused = true
+            }
+        }
+        .sheet(item: $editingScore) { summary in
+            editScoreSheet(for: summary)
+        }
+        .sheet(isPresented: $showAddSectionSheet) {
+            addSectionSheet
+        }
+        .sheet(item: $renamingSection) { section in
+            renameSectionSheet(for: section)
+        }
+        .sheet(item: Binding(
+            get: { inspectingMarkerID.flatMap { id in libraryStore.activeScore?.markers.first(where: { $0.id == id }) } },
+            set: { inspectingMarkerID = $0?.id }
+        )) { marker in
+            if let score = libraryStore.activeScore {
+                MarkerInspectorPopoverView(
+                    marker: marker,
+                    sections: score.sections,
+                    activeRecording: activeRecording,
+                    currentTimestamp: activeRecording?.timestamps[marker.id],
+                    canRestampCurrentTime: canRestampCurrentTime,
+                    currentPlaybackSummary: currentPlaybackSummary,
+                    onSaveLabelAndSection: { label, sectionID in
+                        libraryStore.updateMarker(id: marker.id, label: label, sectionID: .some(sectionID))
+                    },
+                    onNudge: { delta in
+                        onNudgeMarker(marker.id, delta)
+                    },
+                    onSetExactTime: { seconds in
+                        onSetExactMarkerTime(marker.id, seconds)
+                    },
+                    onRestamp: {
+                        onRestampMarker(marker.id)
+                    },
+                    onClearTimestamp: {
+                        onClearMarkerTimestamp(marker.id)
+                    },
+                    onDelete: {
+                        onDeleteMarker(marker.id)
+                    },
+                    onClose: {
+                        inspectingMarkerID = nil
+                    }
+                )
+            }
+        }
+        .alert(
+            "Remove Score from Library?",
+            isPresented: Binding(
+                get: { scorePendingDelete != nil },
+                set: { if !$0 { scorePendingDelete = nil } }
+            ),
+            presenting: scorePendingDelete
+        ) { summary in
+            Button("Remove", role: .destructive) {
+                libraryStore.deleteScore(id: summary.id)
+                scorePendingDelete = nil
+            }
+            Button("Cancel", role: .cancel) {
+                scorePendingDelete = nil
+            }
+        } message: { summary in
+            Text("This removes \"\(summary.title)\" and its markers/recordings from score-seek. Your original PDF file on disk will not be deleted.")
+        }
+    }
+
+    // MARK: - Markers Tab (Central Marker List)
+
+    private var markersPane: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .font(.caption)
+                TextField("Search markers…", text: $markerSearchText)
+                    .textFieldStyle(.plain)
+                    .font(.callout)
+                    .focused($isMarkerSearchFocused)
+                if !markerSearchText.isEmpty {
+                    Button {
+                        markerSearchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color.primary.opacity(0.04))
+
+            Divider()
+
+            if let score = libraryStore.activeScore {
+                let orderedMarkers = filteredMarkers(in: score)
+                if score.markers.isEmpty && score.sections.isEmpty {
+                    VStack(spacing: 8) {
+                        Image(systemName: "bookmark")
+                            .font(.title2)
+                            .foregroundStyle(.tertiary)
+                        Text("No markers yet")
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Text("Option-click anywhere on the PDF (or press A to toggle Add Marker mode) to place a marker.")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding()
+                } else if orderedMarkers.isEmpty && !markerSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    VStack(spacing: 6) {
+                        Text("No matching markers")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    markerListContent(score: score, orderedMarkers: orderedMarkers)
+                }
+
+                Divider()
+
+                HStack {
+                    Button {
+                        newSectionName = ""
+                        showAddSectionSheet = true
+                    } label: {
+                        Label("Section", systemImage: "plus")
+                    }
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+
+                    Spacer()
+
+                    Text("\(score.markers.count) marker\(score.markers.count == 1 ? "" : "s")")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+            } else {
+                VStack(spacing: 8) {
+                    Text("No score open")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Button("Import PDF…", action: onImportPDF)
+                        .controlSize(.small)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding()
+            }
+        }
+    }
+
+    private func filteredMarkers(in score: Score) -> [Marker] {
+        let query = markerSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sorted = score.sortedMarkers
+        guard !query.isEmpty else { return sorted }
+        let sectionNames = Dictionary(uniqueKeysWithValues: score.sections.map { ($0.id, $0.name) })
+        return sorted.filter { marker in
+            if marker.label.localizedCaseInsensitiveContains(query) { return true }
+            if let sid = marker.sectionID, let sname = sectionNames[sid], sname.localizedCaseInsensitiveContains(query) {
+                return true
+            }
+            if "p.\(marker.pageIndex + 1)".localizedCaseInsensitiveContains(query) { return true }
+            return false
+        }
+    }
+
+    @ViewBuilder
+    private func markerListContent(score: Score, orderedMarkers: [Marker]) -> some View {
+        let orderedSections = score.sections.sorted { $0.sortOrder < $1.sortOrder }
+        let validSectionIDs = Set(orderedSections.map(\.id))
+
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    if orderedSections.isEmpty {
+                        ForEach(orderedMarkers) { marker in
+                            markerRow(marker, score: score)
+                                .id(marker.id)
+                        }
+                    } else {
+                        let unsectioned = orderedMarkers.filter { marker in
+                            guard let sid = marker.sectionID else { return true }
+                            return !validSectionIDs.contains(sid)
+                        }
+
+                        if !unsectioned.isEmpty {
+                            sectionHeaderRow(
+                                title: "Unsectioned",
+                                count: unsectioned.count,
+                                isCollapsed: isUnsectionedCollapsed,
+                                onToggle: { isUnsectionedCollapsed.toggle() }
+                            )
+                            if !isUnsectionedCollapsed {
+                                ForEach(unsectioned) { marker in
+                                    markerRow(marker, score: score)
+                                        .padding(.leading, 8)
+                                        .id(marker.id)
+                                }
+                            }
+                        }
+
+                        ForEach(Array(orderedSections.enumerated()), id: \.element.id) { idx, section in
+                            let sectionMarkers = orderedMarkers.filter { $0.sectionID == section.id }
+                            let isCollapsed = collapsedSectionIDs.contains(section.id)
+
+                            sectionHeaderRow(
+                                title: section.name,
+                                count: sectionMarkers.count,
+                                isCollapsed: isCollapsed,
+                                onToggle: {
+                                    if isCollapsed {
+                                        collapsedSectionIDs.remove(section.id)
+                                    } else {
+                                        collapsedSectionIDs.insert(section.id)
+                                    }
+                                }
+                            )
+                            .contextMenu {
+                                Button("Rename Section…") {
+                                    renameSectionText = section.name
+                                    renamingSection = section
+                                }
+                                if idx > 0 {
+                                    Button("Move Up") {
+                                        libraryStore.moveSection(id: section.id, direction: -1)
+                                    }
+                                }
+                                if idx + 1 < orderedSections.count {
+                                    Button("Move Down") {
+                                        libraryStore.moveSection(id: section.id, direction: 1)
+                                    }
+                                }
+                                Divider()
+                                Button("Delete Section", role: .destructive) {
+                                    libraryStore.deleteSection(id: section.id)
+                                }
+                            }
+
+                            if !isCollapsed {
+                                ForEach(sectionMarkers) { marker in
+                                    markerRow(marker, score: score)
+                                        .padding(.leading, 8)
+                                        .id(marker.id)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+            }
+            .onChange(of: activeMarkerID) { _, newID in
+                guard let newID else { return }
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    proxy.scrollTo(newID, anchor: .center)
+                }
+            }
+        }
+    }
+
+    private func sectionHeaderRow(
+        title: String,
+        count: Int,
+        isCollapsed: Bool,
+        onToggle: @escaping () -> Void
+    ) -> some View {
+        Button(action: onToggle) {
+            HStack(spacing: 5) {
+                Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 12)
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer()
+                Text("\(count)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func markerRow(_ marker: Marker, score: Score) -> some View {
+        let timestamp = activeRecording?.timestamps[marker.id]
+        let isActive = activeMarkerID == marker.id
+        let trackBadge: String? = {
+            guard let recording = activeRecording,
+                  recording.tracks.count > 1,
+                  let ts = timestamp,
+                  let idx = recording.tracks.firstIndex(where: { $0.id == ts.trackID })
+            else { return nil }
+            return "T\(idx + 1)"
+        }()
+
+        return HStack(spacing: 6) {
+            Circle()
+                .fill(isActive ? Color.accentColor : Color.clear)
+                .frame(width: 6, height: 6)
+
+            Text(marker.label)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(
+                    Capsule()
+                        .fill(isActive ? Color.accentColor : (timestamp != nil ? Color.primary.opacity(0.08) : Color.clear))
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            timestamp != nil ? Color.accentColor.opacity(isActive ? 1 : 0.45) : Color.secondary.opacity(0.45),
+                            style: timestamp != nil ? StrokeStyle(lineWidth: 1) : StrokeStyle(lineWidth: 1, dash: [3, 2])
+                        )
+                )
+                .foregroundStyle(isActive ? .white : (timestamp != nil ? .primary : .secondary))
+                .lineLimit(1)
+
+            Text("p.\(marker.pageIndex + 1)")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+
+            Spacer(minLength: 4)
+
+            if let trackBadge {
+                Text(trackBadge)
+                    .font(.caption2.monospacedDigit().weight(.medium))
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 3))
+                    .foregroundStyle(.secondary)
+            }
+
+            if let ts = timestamp {
+                Text(TimeFormatting.format(ts.timeSeconds))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(isActive ? Color.accentColor : .secondary)
+            } else {
+                Text("Unmapped")
+                    .font(.caption2)
+                    .italic()
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(isActive ? Color.accentColor.opacity(0.12) : Color.clear)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            onJumpToMarker(marker)
+        }
+        .contextMenu {
+            Button("Edit / Inspect Marker…") {
+                inspectingMarkerID = marker.id
+            }
+
+            if !score.sections.isEmpty {
+                Menu("Section") {
+                    Button {
+                        libraryStore.updateMarker(id: marker.id, sectionID: .some(nil))
+                    } label: {
+                        if marker.sectionID == nil {
+                            Label("None", systemImage: "checkmark")
+                        } else {
+                            Text("None")
+                        }
+                    }
+                    Divider()
+                    ForEach(score.sections.sorted { $0.sortOrder < $1.sortOrder }) { section in
+                        Button {
+                            libraryStore.updateMarker(id: marker.id, sectionID: .some(section.id))
+                        } label: {
+                            if marker.sectionID == section.id {
+                                Label(section.name, systemImage: "checkmark")
+                            } else {
+                                Text(section.name)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if activeRecording != nil {
+                Divider()
+
+                if timestamp != nil {
+                    Menu("Nudge Timestamp") {
+                        Button("-1.0s") { onNudgeMarker(marker.id, -1.0) }
+                        Button("-0.5s") { onNudgeMarker(marker.id, -0.5) }
+                        Button("+0.5s") { onNudgeMarker(marker.id, 0.5) }
+                        Button("+1.0s") { onNudgeMarker(marker.id, 1.0) }
+                    }
+                }
+
+                Button(timestamp == nil ? "Bind to Current Time" : "Re-stamp to Current Time") {
+                    onRestampMarker(marker.id)
+                }
+                .disabled(!canRestampCurrentTime)
+
+                if timestamp != nil {
+                    Button("Clear Timestamp (This Recording)") {
+                        onClearMarkerTimestamp(marker.id)
+                    }
+                }
+            }
+
+            Divider()
+
+            Button("Delete Marker", role: .destructive) {
+                onDeleteMarker(marker.id)
+            }
+        }
+    }
+
+    // MARK: - Library Tab
+
+    private var filteredScores: [ScoreSummary] {
+        let query = librarySearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return libraryStore.sortedScoreSummaries }
+        return libraryStore.sortedScoreSummaries.filter { summary in
+            summary.title.localizedCaseInsensitiveContains(query) ||
+            (summary.composer?.localizedCaseInsensitiveContains(query) ?? false)
+        }
+    }
+
+    private var libraryPane: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .font(.caption)
+                TextField("Search library…", text: $librarySearchText)
+                    .textFieldStyle(.plain)
+                    .font(.callout)
+                if !librarySearchText.isEmpty {
+                    Button {
+                        librarySearchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color.primary.opacity(0.04))
+
+            Divider()
+
+            if filteredScores.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "doc.richtext")
+                        .font(.title)
+                        .foregroundStyle(.tertiary)
+                    Text(libraryStore.index.scores.isEmpty ? "No scores yet" : "No matching scores")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    if libraryStore.index.scores.isEmpty {
+                        Button("Import PDF…", action: onImportPDF)
+                            .controlSize(.small)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding()
+            } else {
+                List {
+                    ForEach(filteredScores) { summary in
+                        scoreRow(summary)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                onSelectScore(summary.id)
+                            }
+                            .contextMenu {
+                                Button("Edit Details…") {
+                                    beginEditing(summary)
+                                }
+                                Button("Reveal Library Folder in Finder") {
+                                    NSWorkspace.shared.activateFileViewerSelecting([libraryStore.libraryDirectory])
+                                }
+                                Divider()
+                                Button("Remove from Library…", role: .destructive) {
+                                    scorePendingDelete = summary
+                                }
+                            }
+                    }
+                }
+                .listStyle(.sidebar)
+            }
+
+            Divider()
+
+            HStack {
+                Button {
+                    onImportPDF()
+                } label: {
+                    Label("Import PDF…", systemImage: "plus")
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                Spacer()
+                Text("\(libraryStore.index.scores.count) score\(libraryStore.index.scores.count == 1 ? "" : "s")")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+        }
+    }
+
+    private func scoreRow(_ summary: ScoreSummary) -> some View {
+        let isActive = libraryStore.activeScore?.id == summary.id
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                if isActive {
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 6, height: 6)
+                }
+                Text(summary.title)
+                    .font(.callout.weight(isActive ? .semibold : .regular))
+                    .lineLimit(1)
+            }
+
+            if let composer = summary.composer, !composer.isEmpty {
+                Text(composer)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Text("\(summary.recordingCount) rec • \(summary.markerCount) markers")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, 3)
+    }
+
+    // MARK: - Sheets
+
+    private var addSectionSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("New Score Section")
+                .font(.headline)
+
+            TextField("e.g., I. Allegro con brio", text: $newSectionName)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit(commitAddSection)
+
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    showAddSectionSheet = false
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button("Add", action: commitAddSection)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(newSectionName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(18)
+        .frame(width: 340)
+    }
+
+    private func commitAddSection() {
+        let trimmed = newSectionName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        libraryStore.addSection(name: trimmed)
+        showAddSectionSheet = false
+    }
+
+    private func renameSectionSheet(for section: ScoreSection) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Rename Section")
+                .font(.headline)
+
+            TextField("Section name", text: $renameSectionText)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit {
+                    libraryStore.renameSection(id: section.id, name: renameSectionText)
+                    renamingSection = nil
+                }
+
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    renamingSection = nil
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button("Save") {
+                    libraryStore.renameSection(id: section.id, name: renameSectionText)
+                    renamingSection = nil
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(renameSectionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(18)
+        .frame(width: 340)
+    }
+
+    private func beginEditing(_ summary: ScoreSummary) {
+        editTitle = summary.title
+        editComposer = summary.composer ?? ""
+        editingScore = summary
+    }
+
+    private func editScoreSheet(for summary: ScoreSummary) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Edit Score Details")
+                .font(.headline)
+
+            Form {
+                TextField("Title", text: $editTitle)
+                TextField("Composer", text: $editComposer)
+            }
+            .formStyle(.grouped)
+
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    editingScore = nil
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button("Save") {
+                    libraryStore.updateScoreMetadata(
+                        id: summary.id,
+                        title: editTitle,
+                        composer: editComposer,
+                        notes: nil
+                    )
+                    editingScore = nil
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(editTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(18)
+        .frame(width: 360)
+    }
+}

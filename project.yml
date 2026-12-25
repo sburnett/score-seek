@@ -1,0 +1,64 @@
+name: ScoreSeek
+options:
+  bundleIdPrefix: com.scoreseek
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+
+targets:
+  ScoreSeek:
+    type: application
+    platform: macOS
+    sources:
+      - path: ScoreSeek
+        excludes:
+          - "Playback/Resources/**"
+      - path: ScoreSeek/Playback/Resources
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_NAME: ScoreSeek
+        PRODUCT_BUNDLE_IDENTIFIER: com.scoreseek.ScoreSeek
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: score-seek
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.music
+        INFOPLIST_KEY_NSPrincipalClass: NSApplication
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_HARDENED_RUNTIME: NO
+        COMBINE_HIDPI_IMAGES: YES
+
+  ScoreSeekTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: ScoreSeekTests
+    dependencies:
+      - target: ScoreSeek
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.scoreseek.ScoreSeekTests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/ScoreSeek.app/Contents/MacOS/ScoreSeek"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
+schemes:
+  ScoreSeek:
+    build:
+      targets:
+        ScoreSeek: all
+        ScoreSeekTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - ScoreSeekTests
