@@ -525,8 +525,20 @@ final class ScorePDFView: PDFView {
         let clamped = min(max(index, 0), document.pageCount - 1)
         if let page = document.page(at: clamped) {
             go(to: page)
+            alignTop(of: page)
         }
         repositionOverlay()
+    }
+
+    /// Scrolls the top of `page` to just below the toolbar. `go(to:)` misjudges the toolbar's height unless
+    /// the zoom is exactly 100%.
+    private func alignTop(of page: PDFPage) {
+        guard let viewport = visibleScrollArea,
+              let clipView = findEnclosingScrollView(in: self)?.contentView
+        else { return }
+        let rect = clipView.convert(convert(page.bounds(for: .cropBox), from: page), from: self)
+        let distance = clipView.isFlipped ? rect.minY - viewport.minY : viewport.maxY - rect.maxY
+        scroll(by: CGVector(dx: 0, dy: distance))
     }
 
     var currentPageIndex: Int {

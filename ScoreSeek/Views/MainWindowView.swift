@@ -116,6 +116,8 @@ struct MainWindowView: View {
                     pdfViewport
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .clipped()
+                        // The score scrolls beneath the toolbar, which macOS makes translucent.
+                        .ignoresSafeArea(edges: .top)
 
                     if let drawerWidth = panelWidths.drawer {
                         PanelDivider(
