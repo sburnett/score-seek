@@ -251,6 +251,23 @@ final class ActiveMarkerTests: XCTestCase {
         )
     }
 
+    func testUpcomingMarkerFollowsPlaybackTimeWithinTrack() {
+        let f = makeFixture()
+        func upcoming(_ recording: Recording, _ marker: Marker) -> UUID? {
+            ScoreSessionController.resolveUpcomingMarker(score: f.score, recording: recording, after: marker.id)?.id
+        }
+        XCTAssertEqual(upcoming(f.recAlbum, f.mA), f.mB.id)
+        XCTAssertNil(upcoming(f.recAlbum, f.mB), "The next marker is on another track")
+        XCTAssertEqual(upcoming(f.recSingle, f.mA), f.mC.id, "Skips the unmapped marker B")
+        XCTAssertNil(upcoming(f.recSingle, f.mB), "B is unmapped")
+
+        // A repeat: playback reaches A after B, although A comes first on the page.
+        var repeated = f.recAlbum
+        let track = repeated.tracks[0].id
+        repeated.timestamps[f.mA.id] = MarkerTimestamp(trackID: track, timeSeconds: 90)
+        XCTAssertEqual(upcoming(repeated, f.mB), f.mA.id)
+    }
+
     func testSecondRecordingAddTrackEnablesStampingAndReportsBlockReasonWhenEmpty() throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("score-seek-session-\(UUID().uuidString)", isDirectory: true)

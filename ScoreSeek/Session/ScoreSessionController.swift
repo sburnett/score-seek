@@ -292,9 +292,8 @@ final class ScoreSessionController {
            playbackEngine.isPlaying,
            let resolvedID = resolved,
            let marker = score.markers.first(where: { $0.id == resolvedID }) {
-            if !pdfController.isMarkerComfortablyVisible(marker) {
-                pdfController.navigateToMarker(marker, pulse: false)
-            }
+            let next = Self.resolveUpcomingMarker(score: score, recording: recording, after: resolvedID)
+            pdfController.followMarker(marker, next: next)
         }
     }
 
@@ -447,6 +446,16 @@ final class ScoreSessionController {
             }
         }
         return bestMarkerID
+    }
+
+    /// The marker that playback reaches after `markerID` on the same track.
+    static func resolveUpcomingMarker(score: Score, recording: Recording, after markerID: UUID) -> Marker? {
+        guard let trackID = recording.timestamps[markerID]?.trackID else { return nil }
+        let onTrack = score.sortedMarkers(for: recording).filter {
+            recording.timestamps[$0.id]?.trackID == trackID
+        }
+        guard let index = onTrack.firstIndex(where: { $0.id == markerID }) else { return nil }
+        return onTrack.dropFirst(index + 1).first
     }
 
     /// Section 7.2: Resolves the target `(Track, timeSeconds)` when switching recordings.

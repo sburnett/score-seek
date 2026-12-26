@@ -133,7 +133,10 @@ A lightweight **Manage Recordings** popover/sheet allows renaming recordings, ad
 ### 2.6 Playback, Auto-Follow & Recording Switching
 - **Active Marker Tracking**: During playback, the app continuously identifies the active marker for the active recording: among markers mapped to the current `trackId`, the marker with the greatest `timeSeconds <= currentTime + 0.15s`. Both the PDF marker and the sidebar row highlight automatically.
 - **Auto-Follow Mode (Toggleable)**:
-  - When enabled, whenever the active marker changes during playback, the PDF smoothly scrolls or turns to bring that marker into the upper-third of the viewport (if it is not already comfortably visible).
+  - When enabled, each change of active marker during playback scrolls or turns the PDF so that the active marker is visible, along with the next marker on the same track where possible:
+    - If both are already visible, the PDF stays put. Otherwise it scrolls to fit both, with the upper one about 10% from the top.
+    - If both can't fit, the active marker goes about 10% from the top, to show as much upcoming music as possible.
+    - If there is no next marker, or it is earlier in the score (a repeat) or on another page in single-page mode, the PDF scrolls only if the active marker is not already in the upper third.
   - If the user manually scrolls or turns pages away, auto-follow does not aggressively fight the scroll; it resumes on the next active-marker transition (or can be toggled off with `F`).
 - **Automatic Multi-Track Progression**:
   - When the active track finishes, `score-seek` intercepts YouTube Music's own autoplay/queue and automatically loads and plays the next track in the active recording.

@@ -349,56 +349,101 @@ final class ScorePDFView: PDFView {
         return region(from: pageRect, on: target, pageIndex: pageIndex)
     }
 
-    func isMarkerComfortablyVisible(_ marker: Marker) -> Bool {
-        guard let document,
-              marker.pageIndex >= 0,
-              marker.pageIndex < document.pageCount,
-              let page = document.page(at: marker.pageIndex)
-        else { return false }
+    /// Scrolls, if needed, to show `marker` and the music after it, up to `next` if there is room.
+    /// Returns whether it scrolled.
+    @discardableResult
+    func followMarker(_ marker: Marker, next: Marker?) -> Bool {
+        let turnedPage = turnToPageIfNeeded(of: marker)
+        guard let viewport = visibleScrollArea,
+              let current = scrollRect(of: marker, in: viewport)
+        else { return turnedPage }
 
-        guard visiblePages.contains(page) else { return false }
-
-        let pdfPoint = CoordinateMath.pdfPoint(
-            fromNormalizedX: marker.normalizedX,
-            normalizedY: marker.normalizedY,
-            on: page
-        )
-        let viewPoint = convert(pdfPoint, from: page)
-        let verticalMargin = min(max(bounds.height * 0.12, 24), 96)
-        let comfortableRect = bounds.insetBy(dx: 12, dy: verticalMargin)
-        return comfortableRect.contains(viewPoint)
-    }
-
-    func navigateToMarker(_ marker: Marker, pulse: Bool = true) {
-        guard let document,
-              marker.pageIndex >= 0,
-              marker.pageIndex < document.pageCount,
-              let page = document.page(at: marker.pageIndex)
-        else { return }
-
-        let pdfPoint = CoordinateMath.pdfPoint(
-            fromNormalizedX: marker.normalizedX,
-            normalizedY: marker.normalizedY,
-            on: page
-        )
-
-        if displayMode == .singlePage {
-            go(to: page)
-        } else {
-            let cropBox = page.bounds(for: .cropBox)
-            let upperThirdOffset = (bounds.height * 0.25) / max(scaleFactor, Self.minZoomFactor)
-            let adjustedY = min(pdfPoint.y + upperThirdOffset, cropBox.maxY)
-            let destination = PDFDestination(page: page, at: CGPoint(x: pdfPoint.x, y: adjustedY))
-            go(to: destination)
+        var nextRect: CGRect?
+        if let next,
+           displayMode != .singlePage || next.pageIndex == marker.pageIndex,
+           let rect = scrollRect(of: next, in: viewport),
+           FollowScroll.isAhead(
+               next: rect, nextPage: next.pageIndex, current: current, currentPage: marker.pageIndex
+           ) {
+            nextRect = rect
         }
 
-        repositionOverlay()
+        guard let offset = FollowScroll.offset(current: current, next: nextRect, viewport: viewport.size)
+        else { return turnedPage }
+        scroll(by: offset)
+        return true
+    }
+
+    /// Scrolls `marker` to near the top of the view.
+    func navigateToMarker(_ marker: Marker, pulse: Bool = true) {
+        turnToPageIfNeeded(of: marker)
+        guard let viewport = visibleScrollArea,
+              let rect = scrollRect(of: marker, in: viewport)
+        else { return }
+        scroll(by: FollowScroll.anchorOffset(for: rect, viewport: viewport.size))
+
         if pulse {
             DispatchQueue.main.async { [weak self] in
                 self?.repositionOverlay()
                 self?.markerOverlay.pulseMarker(id: marker.id)
             }
         }
+    }
+
+    /// Single-page mode lays out only the current page, so it must be turned before scrolling.
+    @discardableResult
+    private func turnToPageIfNeeded(of marker: Marker) -> Bool {
+        guard displayMode == .singlePage,
+              let page = page(of: marker),
+              page !== currentPage
+        else { return false }
+        go(to: page)
+        layoutSubtreeIfNeeded()
+        repositionOverlay()
+        return true
+    }
+
+    private func page(of marker: Marker) -> PDFPage? {
+        guard let document, marker.pageIndex >= 0, marker.pageIndex < document.pageCount else { return nil }
+        return document.page(at: marker.pageIndex)
+    }
+
+    /// The part of the clip view not covered by the toolbar, in the clip view's coordinates.
+    private var visibleScrollArea: CGRect? {
+        guard let clipView = findEnclosingScrollView(in: self)?.contentView else { return nil }
+        let insets = clipView.contentInsets
+        let bounds = clipView.bounds
+        let area = CGRect(
+            x: bounds.minX + insets.left,
+            y: bounds.minY + (clipView.isFlipped ? insets.top : insets.bottom),
+            width: bounds.width - insets.left - insets.right,
+            height: bounds.height - insets.top - insets.bottom
+        )
+        return area.width > 0 && area.height > 0 ? area : nil
+    }
+
+    /// The marker's rect relative to the top-left corner of `area`, with y increasing downwards.
+    private func scrollRect(of marker: Marker, in area: CGRect) -> CGRect? {
+        guard let page = page(of: marker),
+              let clipView = findEnclosingScrollView(in: self)?.contentView
+        else { return nil }
+        let viewRect = convert(CoordinateMath.pdfRect(for: marker, on: page), from: page)
+        let rect = clipView.convert(viewRect, from: self)
+        return CGRect(
+            x: rect.minX - area.minX,
+            y: clipView.isFlipped ? rect.minY - area.minY : area.maxY - rect.maxY,
+            width: rect.width,
+            height: rect.height
+        )
+    }
+
+    private func scroll(by offset: CGVector) {
+        guard let scrollView = findEnclosingScrollView(in: self) else { return }
+        let clipView = scrollView.contentView
+        let target = clipView.bounds.offsetBy(dx: offset.dx, dy: clipView.isFlipped ? offset.dy : -offset.dy)
+        clipView.scroll(to: clipView.constrainBoundsRect(target).origin)
+        scrollView.reflectScrolledClipView(clipView)
+        repositionOverlay()
     }
 
     // MARK: - Popover Presentation

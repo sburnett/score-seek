@@ -81,8 +81,12 @@ final class PDFViewerController {
         return window.makeFirstResponder(pdfView)
     }
 
-    func isMarkerComfortablyVisible(_ marker: Marker) -> Bool {
-        pdfView?.isMarkerComfortablyVisible(marker) ?? false
+    /// Keeps `marker`, and `next` if there is room, in view during playback.
+    func followMarker(_ marker: Marker, next: Marker?) {
+        guard let pdfView, pdfView.followMarker(marker, next: next) else { return }
+        let resolved = pdfView.currentPageIndex
+        currentPageIndex = resolved
+        onPageCommitted?(resolved)
     }
 
     func navigateToMarker(_ marker: Marker, pulse: Bool = true) {
