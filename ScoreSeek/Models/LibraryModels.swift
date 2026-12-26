@@ -359,14 +359,7 @@ struct MarkerTimestamp: Codable, Equatable {
 }
 
 struct ScoreViewState: Codable, Equatable {
-    var displayMode: PDFDisplayStyle = .continuous
     var zoomFactor: Double = 1.0
     var lastPageIndex: Int = 0
     var activeRecordingID: UUID?
-}
-
-enum PDFDisplayStyle: String, Codable, CaseIterable, Equatable {
-    case singlePage
-    case continuous
-    case twoPageSpread
 }

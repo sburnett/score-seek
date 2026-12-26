@@ -41,7 +41,6 @@ final class LibraryPersistenceTests: XCTestCase {
 
         // Mutate view state and metadata, then flush.
         store.updateActiveScoreViewState { state in
-            state.displayMode = .twoPageSpread
             state.zoomFactor = 1.35
             state.lastPageIndex = 0
         }
@@ -58,8 +57,26 @@ final class LibraryPersistenceTests: XCTestCase {
         XCTAssertEqual(reloadedStore.activeScore?.id, imported.id)
         XCTAssertEqual(reloadedStore.activeScore?.title, "Eroica")
         XCTAssertEqual(reloadedStore.activeScore?.composer, "Beethoven")
-        XCTAssertEqual(reloadedStore.activeScore?.viewState.displayMode, .twoPageSpread)
         XCTAssertEqual(reloadedStore.activeScore?.viewState.zoomFactor ?? 0, 1.35, accuracy: 0.001)
+    }
+
+    func testLoadsScoreSavedWithRemovedDisplayMode() throws {
+        let libraryDir = tempRoot.appendingPathComponent("library-display-mode", isDirectory: true)
+        let store = LibraryStore(libraryDirectory: libraryDir, debounceMilliseconds: 0)
+        let score = try XCTUnwrap(store.importPDF(at: try makeDummyPDF(named: "Spread.pdf")))
+        store.updateActiveScoreViewState { $0.zoomFactor = 1.35 }
+        store.flushPendingSaves()
+
+        let scoreURL = libraryDir.appendingPathComponent("scores/\(score.id.uuidString).json")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: scoreURL)) as? [String: Any])
+        var viewState = try XCTUnwrap(json["viewState"] as? [String: Any])
+        viewState["displayMode"] = "twoPageSpread"
+        json["viewState"] = viewState
+        try JSONSerialization.data(withJSONObject: json).write(to: scoreURL)
+
+        let reloaded = LibraryStore(libraryDirectory: libraryDir, debounceMilliseconds: 0)
+        XCTAssertEqual(reloaded.activeScore?.id, score.id)
+        XCTAssertEqual(reloaded.activeScore?.viewState.zoomFactor ?? 0, 1.35, accuracy: 0.001)
     }
 
     func testBookmarkTracksRenamedPDFAndRelocatesWhenDeleted() throws {

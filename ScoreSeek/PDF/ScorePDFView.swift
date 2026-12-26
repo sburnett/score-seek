@@ -49,6 +49,7 @@ final class ScorePDFView: PDFView {
     }
 
     private func configureDefaults() {
+        displayMode = .singlePageContinuous
         autoScales = false
         displaysPageBreaks = true
         pageBreakMargins = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
@@ -178,6 +179,27 @@ final class ScorePDFView: PDFView {
         let point = window.mouseLocationOutsideOfEventStream
         guard bounds.contains(convert(point, from: nil)) else { return }
         applyCursor(atWindowPoint: point, optionHeld: optionHeld)
+    }
+
+    // MARK: - Context Menu
+
+    /// PDFKit's context menu can switch to other display modes, but the score is always one continuous column.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let menu = super.menu(for: event) else { return nil }
+        let displayModeActions: Set<String> = [
+            "_setSinglePage:", "_setSinglePageScrolling:", "_setDoublePage:", "_setDoublePageScrolling:"
+        ]
+        for item in menu.items {
+            if let action = item.action, displayModeActions.contains(NSStringFromSelector(action)) {
+                menu.removeItem(item)
+            }
+        }
+        // Removing the whole group leaves two separators in a row.
+        for (previous, item) in zip(menu.items, menu.items.dropFirst())
+        where previous.isSeparatorItem && item.isSeparatorItem {
+            menu.removeItem(item)
+        }
+        return menu
     }
 
     // MARK: - Keyboard
@@ -353,14 +375,12 @@ final class ScorePDFView: PDFView {
     /// Returns whether it scrolled.
     @discardableResult
     func followMarker(_ marker: Marker, next: Marker?) -> Bool {
-        let turnedPage = turnToPageIfNeeded(of: marker)
         guard let viewport = visibleScrollArea,
               let current = scrollRect(of: marker, in: viewport)
-        else { return turnedPage }
+        else { return false }
 
         var nextRect: CGRect?
         if let next,
-           displayMode != .singlePage || next.pageIndex == marker.pageIndex,
            let rect = scrollRect(of: next, in: viewport),
            FollowScroll.isAhead(
                next: rect, nextPage: next.pageIndex, current: current, currentPage: marker.pageIndex
@@ -369,14 +389,13 @@ final class ScorePDFView: PDFView {
         }
 
         guard let offset = FollowScroll.offset(current: current, next: nextRect, viewport: viewport.size)
-        else { return turnedPage }
+        else { return false }
         scroll(by: offset)
         return true
     }
 
     /// Scrolls `marker` to near the top of the view.
     func navigateToMarker(_ marker: Marker, pulse: Bool = true) {
-        turnToPageIfNeeded(of: marker)
         guard let viewport = visibleScrollArea,
               let rect = scrollRect(of: marker, in: viewport)
         else { return }
@@ -388,19 +407,6 @@ final class ScorePDFView: PDFView {
                 self?.markerOverlay.pulseMarker(id: marker.id)
             }
         }
-    }
-
-    /// Single-page mode lays out only the current page, so it must be turned before scrolling.
-    @discardableResult
-    private func turnToPageIfNeeded(of marker: Marker) -> Bool {
-        guard displayMode == .singlePage,
-              let page = page(of: marker),
-              page !== currentPage
-        else { return false }
-        go(to: page)
-        layoutSubtreeIfNeeded()
-        repositionOverlay()
-        return true
     }
 
     private func page(of marker: Marker) -> PDFPage? {
@@ -481,30 +487,6 @@ final class ScorePDFView: PDFView {
 
     // MARK: - Display & Zoom
 
-    func applyDisplayStyle(_ style: PDFDisplayStyle) {
-        let targetMode: PDFDisplayMode
-        let targetBook: Bool
-        switch style {
-        case .singlePage:
-            targetMode = .singlePage
-            targetBook = false
-        case .continuous:
-            targetMode = .singlePageContinuous
-            targetBook = false
-        case .twoPageSpread:
-            targetMode = .twoUpContinuous
-            targetBook = true
-        }
-
-        if displayMode != targetMode {
-            displayMode = targetMode
-        }
-        if displaysAsBook != targetBook {
-            displaysAsBook = targetBook
-        }
-        repositionOverlay()
-    }
-
     func applyZoomFactor(_ factor: Double) {
         autoScales = false
         let clamped = min(max(CGFloat(factor), Self.minZoomFactor), Self.maxZoomFactor)
@@ -531,15 +513,8 @@ final class ScorePDFView: PDFView {
         let availableWidth = max(bounds.width - 36, 100)
         guard pageBounds.width > 0 else { return Double(scaleFactor) }
 
-        let targetWidth: CGFloat
-        if displayMode == .twoUp || displayMode == .twoUpContinuous {
-            targetWidth = pageBounds.width * 2 + 24
-        } else {
-            targetWidth = pageBounds.width
-        }
-
         autoScales = false
-        let fitted = min(max(availableWidth / targetWidth, Self.minZoomFactor), Self.maxZoomFactor)
+        let fitted = min(max(availableWidth / pageBounds.width, Self.minZoomFactor), Self.maxZoomFactor)
         scaleFactor = fitted
         repositionOverlay()
         return Double(fitted)
@@ -575,7 +550,6 @@ final class ScorePDFView: PDFView {
         let names: [Notification.Name] = [
             .PDFViewScaleChanged,
             .PDFViewPageChanged,
-            .PDFViewDisplayModeChanged,
             NSView.frameDidChangeNotification
         ]
 

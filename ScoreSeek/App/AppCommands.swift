@@ -103,26 +103,6 @@ struct AppCommands: Commands {
 
             Divider()
 
-            Button("Single Page") {
-                libraryStore.updateActiveScoreViewState { $0.displayMode = .singlePage }
-            }
-            .keyboardShortcut("1", modifiers: .command)
-            .disabled(libraryStore.activeScore == nil)
-
-            Button("Continuous Scroll") {
-                libraryStore.updateActiveScoreViewState { $0.displayMode = .continuous }
-            }
-            .keyboardShortcut("2", modifiers: .command)
-            .disabled(libraryStore.activeScore == nil)
-
-            Button("Two-Page Spread") {
-                libraryStore.updateActiveScoreViewState { $0.displayMode = .twoPageSpread }
-            }
-            .keyboardShortcut("3", modifiers: .command)
-            .disabled(libraryStore.activeScore == nil)
-
-            Divider()
-
             Button("Zoom In") {
                 pdfController.zoomIn()
             }

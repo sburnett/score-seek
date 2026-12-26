@@ -107,7 +107,6 @@ struct SettingsView: View {
             ("⌘F", "Focus Marker List search field"),
             ("⌘U", "Add Recording / Track from URL"),
             ("⌘O", "Import PDF Score"),
-            ("⌘1 / ⌘2 / ⌘3", "Single Page / Continuous / Two-Page Spread"),
             ("⌘+ / ⌘- / ⌘0", "Zoom In / Zoom Out / Fit Width"),
             ("⌘Z / ⇧⌘Z", "Undo / Redo marker edits")
         ]

@@ -35,10 +35,10 @@ final class FollowScrollTests: XCTestCase {
         )
     }
 
-    func testFitsNextMarkerThatIsHigherUpOnFacingPage() {
+    func testFitsNextMarkerDrawnSlightlyHigherOnSameLine() {
         XCTAssertEqual(
-            FollowScroll.offset(current: mark(500), next: mark(-50, x: 600), viewport: viewport),
-            CGVector(dx: 0, dy: -150)
+            FollowScroll.offset(current: mark(1000), next: mark(985, x: 600), viewport: viewport),
+            CGVector(dx: 0, dy: 885)
         )
     }
 
@@ -67,7 +67,7 @@ final class FollowScrollTests: XCTestCase {
     }
 }
 
-/// Checks that the scroll decision reaches PDFKit's scroll view correctly in each display mode.
+/// Checks that the scroll decision reaches PDFKit's scroll view correctly.
 @MainActor
 final class FollowMarkerViewTests: XCTestCase {
     private var window: NSWindow!
@@ -101,8 +101,7 @@ final class FollowMarkerViewTests: XCTestCase {
         pdfView = nil
     }
 
-    private func show(_ style: PDFDisplayStyle, zoom: Double) {
-        pdfView.applyDisplayStyle(style)
+    private func show(zoom: Double) {
         pdfView.applyZoomFactor(zoom)
         settle()
     }
@@ -132,8 +131,8 @@ final class FollowMarkerViewTests: XCTestCase {
         XCTAssertLessThanOrEqual(rect.maxX, 700, line: line)
     }
 
-    func testContinuousScrollsToOffscreenPageThenStaysPut() throws {
-        show(.continuous, zoom: 1)
+    func testScrollsToOffscreenPageThenStaysPut() throws {
+        show(zoom: 1)
         let current = marker(page: 3, y: 0.3)
         let next = marker(page: 3, y: 0.6)
         XCTAssertTrue(pdfView.followMarker(current, next: next))
@@ -144,7 +143,7 @@ final class FollowMarkerViewTests: XCTestCase {
     }
 
     func testFollowsAcrossPageBoundary() throws {
-        show(.continuous, zoom: 1)
+        show(zoom: 1)
         let current = marker(page: 1, y: 0.9)
         let next = marker(page: 2, y: 0.2)
         XCTAssertTrue(pdfView.followMarker(current, next: next))
@@ -152,31 +151,34 @@ final class FollowMarkerViewTests: XCTestCase {
         XCTAssertLessThan(try position(next).maxY, 500)
     }
 
-    func testSinglePageTurnsAndScrollsWhenZoomedIn() throws {
-        show(.singlePage, zoom: 2)
-        let current = marker(page: 2, y: 0.5, x: 0.9)
-        XCTAssertTrue(pdfView.followMarker(current, next: marker(page: 3, y: 0.1)))
-        XCTAssertEqual(pdfView.currentPageIndex, 2)
-        try assertNearTop(current)
-    }
-
-    func testTwoPageSpreadFitsNextOnFacingPage() throws {
-        show(.twoPageSpread, zoom: 0.5)
-        let current = marker(page: 3, y: 0.6)
-        let next = marker(page: 4, y: 0.1)
-        XCTAssertTrue(pdfView.followMarker(current, next: next))
-        settle()
-        for rect in [try position(current), try position(next)] {
-            XCTAssertTrue(pdfView.bounds.contains(rect), "\(rect)")
-        }
-    }
-
     func testNavigatePutsMarkerNearTop() throws {
-        for style in [PDFDisplayStyle.continuous, .singlePage] {
-            show(style, zoom: 2)
-            let target = marker(page: 4, y: 0.5)
-            pdfView.navigateToMarker(target, pulse: false)
-            try assertNearTop(target)
+        show(zoom: 2)
+        let target = marker(page: 4, y: 0.5)
+        pdfView.navigateToMarker(target, pulse: false)
+        try assertNearTop(target)
+    }
+
+    func testContextMenuCannotChangeDisplayMode() throws {
+        show(zoom: 1)
+        let center = NSPoint(x: 350, y: 250)
+        let event = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .rightMouseDown, location: center, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+        // PDFKit's page view, not the PDF view itself, is what gets right-clicked.
+        let superview = try XCTUnwrap(pdfView.superview)
+        let point = superview.convert(center, from: nil)
+        // PDFKit adds its page views asynchronously.
+        let deadline = Date().addingTimeInterval(5)
+        while pdfView.hitTest(point) === pdfView.documentView, Date() < deadline { settle() }
+        let pageView = try XCTUnwrap(pdfView.hitTest(point))
+        XCTAssertFalse(pageView === pdfView)
+        for view in [pdfView, pageView] as [NSView] {
+            let items = try XCTUnwrap(view.menu(for: event), "\(type(of: view))").items
+            XCTAssertTrue(items.contains { $0.title == "Zoom In" })
+            XCTAssertFalse(items.contains { $0.title.contains("Page") && $0.title != "Next Page" && $0.title != "Previous Page" },
+                           "\(items.map(\.title))")
+            XCTAssertFalse(zip(items, items.dropFirst()).contains { $0.isSeparatorItem && $1.isSeparatorItem })
         }
     }
 }

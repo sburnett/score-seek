@@ -166,7 +166,6 @@ final class PDFViewerController {
 struct PDFScoreView: NSViewRepresentable {
     let scoreID: UUID
     let pdfURL: URL
-    let displayStyle: PDFDisplayStyle
     let savedZoomFactor: Double
     let savedPageIndex: Int
     let isAddMarkerMode: Bool
@@ -198,7 +197,6 @@ struct PDFScoreView: NSViewRepresentable {
             in: pdfView,
             scoreID: scoreID,
             pdfURL: pdfURL,
-            displayStyle: displayStyle,
             savedZoomFactor: savedZoomFactor,
             savedPageIndex: savedPageIndex
         )
@@ -219,11 +217,9 @@ struct PDFScoreView: NSViewRepresentable {
             in: pdfView,
             scoreID: scoreID,
             pdfURL: pdfURL,
-            displayStyle: displayStyle,
             savedZoomFactor: savedZoomFactor,
             savedPageIndex: savedPageIndex
         )
-        context.coordinator.updateDisplayStyleIfNeeded(in: pdfView, style: displayStyle)
         pdfView.updateMarkers(markerItems, draft: draftPlacement)
     }
 
@@ -242,7 +238,6 @@ struct PDFScoreView: NSViewRepresentable {
         private weak var pdfView: ScorePDFView?
         private var loadedScoreID: UUID?
         private var loadedPDFURL: URL?
-        private var appliedDisplayStyle: PDFDisplayStyle?
         private var isApplyingProgrammaticState = false
         private var observers: [NSObjectProtocol] = []
 
@@ -360,7 +355,6 @@ struct PDFScoreView: NSViewRepresentable {
             in pdfView: ScorePDFView,
             scoreID: UUID,
             pdfURL: URL,
-            displayStyle: PDFDisplayStyle,
             savedZoomFactor: Double,
             savedPageIndex: Int
         ) {
@@ -368,7 +362,6 @@ struct PDFScoreView: NSViewRepresentable {
 
             loadedScoreID = scoreID
             loadedPDFURL = pdfURL
-            appliedDisplayStyle = displayStyle
             pdfView.closeActivePopover()
 
             isApplyingProgrammaticState = true
@@ -390,7 +383,6 @@ struct PDFScoreView: NSViewRepresentable {
             }
 
             pdfView.document = document
-            pdfView.applyDisplayStyle(displayStyle)
 
             let targetZoom = savedZoomFactor > 0 ? savedZoomFactor : 1.0
             pdfView.applyZoomFactor(targetZoom)
@@ -403,19 +395,6 @@ struct PDFScoreView: NSViewRepresentable {
                 zoom: Double(pdfView.scaleFactor),
                 error: nil
             )
-        }
-
-        func updateDisplayStyleIfNeeded(in pdfView: ScorePDFView, style: PDFDisplayStyle) {
-            guard appliedDisplayStyle != style else { return }
-            appliedDisplayStyle = style
-
-            let preservedPage = pdfView.currentPageIndex
-            isApplyingProgrammaticState = true
-            pdfView.applyDisplayStyle(style)
-            pdfView.goToPage(index: preservedPage)
-            DispatchQueue.main.async { [weak self] in
-                self?.isApplyingProgrammaticState = false
-            }
         }
 
         private func presentInspector(for markerID: UUID, anchorView: NSView) {

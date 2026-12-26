@@ -62,7 +62,7 @@ Drag the inner edge of the sidebar or the drawer to resize it, or double-click t
 ### 2.2 Score Library & PDF Management
 - **Library View**: Accessible by toggling the left sidebar to **Library** or via the toolbar **Score Switcher** popover. Lists all scores with title, composer (optional), recording count, and marker count.
 - **Adding a Score**: Choose a PDF via `NSOpenPanel` (or drag-and-drop a PDF onto the window). Creates a new `Score` whose default title is the PDF filename without extension.
-- **PDF Viewing Modes**: Supports **Single Page**, **Continuous Scroll**, and **Two-Page Spread** (`PDFKit` display modes). Each score remembers its last display mode, zoom level, last viewed page, and active recording.
+- **PDF Viewing**: Pages are always shown in a single, continuously scrolling column, the only layout that suits auto-follow. Each score remembers its last zoom level, last viewed page, and active recording.
 - **Broken PDF Link Recovery**: Because PDFs are referenced in place via macOS file bookmarks (plus a human-readable fallback path), renaming or moving a PDF on the same volume continues to work transparently. If the file cannot be resolved (e.g., deleted or synced to another Mac), the PDF viewport displays an inline recovery state with a **"Relocate PDF…"** button that re-links the bookmark without losing any recordings or markers.
 
 ### 2.3 Adding & Managing Recordings and Tracks
@@ -133,11 +133,11 @@ A lightweight **Manage Recordings** popover/sheet allows renaming recordings, ad
 ### 2.6 Playback, Auto-Follow & Recording Switching
 - **Active Marker Tracking**: During playback, the app continuously identifies the active marker for the active recording: among markers mapped to the current `trackId`, the marker with the greatest `timeSeconds <= currentTime + 0.15s`. Both the PDF marker and the sidebar row highlight automatically.
 - **Auto-Follow Mode (Toggleable)**:
-  - When enabled, each change of active marker during playback scrolls or turns the PDF so that the active marker is visible, along with the next marker on the same track where possible:
+  - When enabled, each change of active marker during playback scrolls the PDF so that the active marker is visible, along with the next marker on the same track where possible:
     - If both are already visible, the PDF stays put. Otherwise it scrolls to fit both, with the upper one about 10% from the top.
     - If both can't fit, the active marker goes about 10% from the top, to show as much upcoming music as possible.
-    - If there is no next marker, or it is earlier in the score (a repeat) or on another page in single-page mode, the PDF scrolls only if the active marker is not already in the upper third.
-  - If the user manually scrolls or turns pages away, auto-follow does not aggressively fight the scroll; it resumes on the next active-marker transition (or can be toggled off with `F`).
+    - If there is no next marker, or it is earlier in the score (a repeat), the PDF scrolls only if the active marker is not already in the upper third.
+  - If the user manually scrolls away, auto-follow does not aggressively fight the scroll; it resumes on the next active-marker transition (or can be toggled off with `F`).
 - **Automatic Multi-Track Progression**:
   - When the active track finishes, `score-seek` intercepts YouTube Music's own autoplay/queue and automatically loads and plays the next track in the active recording.
   - Clicking a marker that belongs to a different track within the active recording automatically switches tracks and seeks to the target timestamp.
@@ -159,7 +159,6 @@ A lightweight **Manage Recordings** popover/sheet allows renaming recordings, ad
 | `⌘F` | Focus Marker List search field |
 | `Esc` / `Return` | In the Marker List search field: return focus to the score |
 | `⌘U` | Add Recording / Track from URL |
-| `⌘1` / `⌘2` / `⌘3` | Single Page / Continuous Scroll / Two-Page Spread |
 | `⌘+` / `⌘-` / `⌘0` | Zoom In / Zoom Out / Fit Width |
 | `⌘Z` / `⇧⌘Z` | Undo / Redo marker edits |
 
@@ -313,16 +312,9 @@ struct MarkerTimestamp: Codable, Equatable {
 }
 
 struct ScoreViewState: Codable {
-    var displayMode: PDFDisplayStyle = .continuous
     var zoomFactor: Double = 1.0
     var lastPageIndex: Int = 0
     var activeRecordingID: UUID?
-}
-
-enum PDFDisplayStyle: String, Codable {
-    case singlePage
-    case continuous
-    case twoPageSpread
 }
 ```
 
@@ -460,7 +452,7 @@ func pdfPoint(from normalizedX: Double, _ normalizedY: Double, on page: PDFPage)
 Rather than rasterizing markers into PDF annotations (which would mutate the user's original PDF file or clutter `PDFAnnotation` hit-testing across zoom levels), markers are rendered in a dedicated **transparent overlay `NSView` synchronized to `PDFView`**:
 
 1. `ScorePDFView` subclasses `PDFView` and hosts a `MarkerOverlayView` positioned over the `PDFView`'s viewport.
-2. Whenever `PDFView` scrolls (`NSView.boundsDidChangeNotification` on the enclosing `NSScrollView.contentView`), zooms (`Notification.Name.PDFViewScaleChanged`), changes display mode (`PDFViewDisplayModeChanged`), or changes visible pages (`PDFViewPageChanged`), `MarkerOverlayView` repositions marker subviews for **only the currently visible pages** (`pdfView.visiblePages`).
+2. Whenever `PDFView` scrolls (`NSView.boundsDidChangeNotification` on the enclosing `NSScrollView.contentView`), zooms (`Notification.Name.PDFViewScaleChanged`), or changes visible pages (`PDFViewPageChanged`), `MarkerOverlayView` repositions marker subviews for **only the currently visible pages** (`pdfView.visiblePages`).
    - Limiting rendered marker views to `visiblePages` ensures smooth 60–120fps scrolling even on 300-page orchestral scores with hundreds of markers.
 3. Each visible marker's frame is computed by converting its page rectangle with `pdfView.convert(pageRect, from: page)`.
 4. **Input Handling in `ScorePDFView`**:
@@ -473,9 +465,8 @@ Rather than rasterizing markers into PDF annotations (which would mutate the use
 ### 6.3 Navigating to a Marker from the Sidebar
 When a marker is selected in the central list:
 1. Resolve `PDFPage` at `marker.pageIndex` and `pdfPoint`.
-2. In **Single Page** mode, navigate to `page`.
-3. In **Continuous** or **Two-Page Spread** modes, use `PDFDestination(page: page, at: adjustedPoint)` where `adjustedPoint` offsets upward by ~25% of the viewport height so the marker lands comfortably in the upper third of the screen rather than pinned to the top bezel.
-4. Trigger a brief scale/glow pulse animation on the marker rectangle so the eye locates it immediately on dense pages.
+2. Scroll so that the marker is about 10% from the top of the view, the same position auto-follow uses.
+3. Trigger a brief scale/glow pulse animation on the marker rectangle so the eye locates it immediately on dense pages.
 
 ---
 
@@ -584,7 +575,7 @@ score-seek/
 
 2. **Phase 2 — Data Model, JSON Library & PDF Viewer**
    - Implement `LibraryModels`, `LibraryStore` (atomic pretty JSON per score), and `PDFBookmarkResolver` (including Relocate PDF flow).
-   - Build `MainWindowView`, Score Library picker, and `PDFScoreView` with Single Page / Continuous / Two-Page Spread modes and per-score saved view state.
+   - Build `MainWindowView`, Score Library picker, and `PDFScoreView` with continuous scrolling and per-score saved view state.
 
 3. **Phase 3 — Marker Overlay, Placement, Editing & Central Marker List**
    - Implement normalized coordinate math and `MarkerOverlayView` synchronized to `PDFView` visible pages.

@@ -37,8 +37,8 @@ enum FollowScroll {
         if let next {
             if area.contains(current), area.contains(next) { return nil }
 
-            // On a two-page spread, `next` can be higher up than `current`, so fit both rather than
-            // assuming that `current` is on top.
+            // On the same line, `next` can be drawn slightly higher than `current`, so fit both rather
+            // than assuming that `current` is on top.
             let both = current.union(next)
             if both.height <= area.height, both.width <= area.width {
                 let top = min(viewport.height * anchorFraction, area.maxY - both.height)

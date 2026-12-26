@@ -29,7 +29,6 @@ final class MarkerPlacementTests: XCTestCase {
         pdfView = ScorePDFView(frame: NSRect(x: 0, y: 0, width: 500, height: 500))
         window.contentView?.addSubview(pdfView)
         pdfView.document = document
-        pdfView.applyDisplayStyle(.continuous)
         pdfView.applyZoomFactor(1.0)
         pdfView.onBeginPlacement = { [weak self] in
             self?.beganCount += 1

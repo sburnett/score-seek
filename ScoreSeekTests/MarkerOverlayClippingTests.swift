@@ -57,7 +57,6 @@ final class MarkerOverlayClippingTests: XCTestCase {
         window.contentView?.addSubview(pdfView)
 
         pdfView.document = document
-        pdfView.applyDisplayStyle(.continuous)
         pdfView.applyZoomFactor(2.0) // Page becomes 1200pt wide inside a 350pt viewport.
         window.layoutIfNeeded()
         pdfView.layoutSubtreeIfNeeded()

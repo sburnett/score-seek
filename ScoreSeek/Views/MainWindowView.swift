@@ -373,25 +373,6 @@ struct MainWindowView: View {
             .disabled(libraryStore.activeScore == nil)
             .help("Toggle Auto-Follow PDF Scrolling (F)")
 
-            Picker("Display Mode", selection: Binding(
-                get: { libraryStore.activeScore?.viewState.displayMode ?? .continuous },
-                set: { newMode in
-                    libraryStore.updateActiveScoreViewState { $0.displayMode = newMode }
-                }
-            )) {
-                Image(systemName: "doc")
-                    .tag(PDFDisplayStyle.singlePage)
-                    .help("Single Page (⌘1)")
-                Image(systemName: "doc.text.below.ecg")
-                    .tag(PDFDisplayStyle.continuous)
-                    .help("Continuous Scroll (⌘2)")
-                Image(systemName: "book")
-                    .tag(PDFDisplayStyle.twoPageSpread)
-                    .help("Two-Page Spread (⌘3)")
-            }
-            .pickerStyle(.segmented)
-            .disabled(libraryStore.activeScore == nil)
-
             ControlGroup {
                 Button {
                     pdfController.zoomOut()
@@ -438,7 +419,6 @@ struct MainWindowView: View {
                     PDFScoreView(
                         scoreID: score.id,
                         pdfURL: url,
-                        displayStyle: score.viewState.displayMode,
                         savedZoomFactor: score.viewState.zoomFactor,
                         savedPageIndex: score.viewState.lastPageIndex,
                         isAddMarkerMode: isAddMarkerMode,
