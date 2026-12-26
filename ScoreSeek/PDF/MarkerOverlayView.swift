@@ -43,6 +43,8 @@ final class MarkerOverlayView: NSView {
         clipsToBounds = true
         layer?.masksToBounds = true
         layer?.backgroundColor = NSColor.clear.cgColor
+        // PDFKit adds page views in front. This avoids a flicker before the overlay is moved to the front again.
+        layer?.zPosition = 1
     }
 
     /// Pass through all clicks on empty space so PDFView handles scrolling, text selection,
@@ -71,13 +73,12 @@ final class MarkerOverlayView: NSView {
             return
         }
 
-        let visiblePages = pdfView.visiblePages
+        // PDFKit updates `visiblePages` some time after scrolling, without saying when, so use the layout instead.
         var visiblePageMap: [Int: PDFPage] = [:]
-        visiblePageMap.reserveCapacity(visiblePages.count)
-        for page in visiblePages {
-            let idx = document.index(for: page)
-            if idx != NSNotFound {
-                visiblePageMap[idx] = page
+        for index in Set(items.map(\.marker.pageIndex) + [draftPlacement?.pageIndex].compactMap { $0 }) {
+            guard index >= 0, index < document.pageCount, let page = document.page(at: index) else { continue }
+            if pdfView.convert(page.bounds(for: .cropBox), from: page).intersects(pdfView.bounds) {
+                visiblePageMap[index] = page
             }
         }
 

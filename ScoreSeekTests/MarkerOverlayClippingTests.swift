@@ -77,18 +77,21 @@ final class MarkerOverlayClippingTests: XCTestCase {
         pdfView.updateMarkers(items, draft: nil)
         pdfView.layoutSubtreeIfNeeded()
 
-        XCTAssertTrue(pdfView.bounds.contains(pdfView.markerOverlay.frame))
+        let overlay = pdfView.markerOverlay
+        let overlaySuperview = try XCTUnwrap(overlay.superview)
+        let overlayFrame = pdfView.convert(overlay.bounds, from: overlay)
+        XCTAssertTrue(pdfView.bounds.insetBy(dx: -0.01, dy: -0.01).contains(overlayFrame), "\(overlayFrame)")
 
         let leftView = try XCTUnwrap(pdfView.markerOverlay.markerView(for: leftMarker.id))
         XCTAssertLessThan(leftView.frame.maxX, 0, "Expected left marker to be scrolled off the left edge")
         XCTAssertTrue(leftView.isHidden, "Marker scrolled completely off-screen to the left should be hidden")
 
         // Ensure clicking in the sidebar region where the off-screen marker sits does not hit the overlay.
-        let offscreenCenterInPDFView = pdfView.convert(
+        let offscreenCenter = overlaySuperview.convert(
             NSPoint(x: leftView.frame.midX, y: leftView.frame.midY),
-            from: pdfView.markerOverlay
+            from: overlay
         )
-        XCTAssertNil(pdfView.markerOverlay.hitTest(offscreenCenterInPDFView))
+        XCTAssertNil(overlay.hitTest(offscreenCenter))
 
         let centerView = try XCTUnwrap(pdfView.markerOverlay.markerView(for: centerMarker.id))
         XCTAssertTrue(
@@ -96,11 +99,11 @@ final class MarkerOverlayClippingTests: XCTestCase {
             "Test setup: center marker should be inside the viewport, got \(centerView.frame) in \(pdfView.markerOverlay.bounds)"
         )
         XCTAssertFalse(centerView.isHidden, "On-screen marker should remain visible")
-        let centerInPDFView = pdfView.convert(
+        let center = overlaySuperview.convert(
             NSPoint(x: centerView.frame.midX, y: centerView.frame.midY),
-            from: pdfView.markerOverlay
+            from: overlay
         )
-        XCTAssertTrue(pdfView.markerOverlay.hitTest(centerInPDFView) === centerView)
+        XCTAssertTrue(overlay.hitTest(center) === centerView)
     }
 
     // MARK: - Helpers

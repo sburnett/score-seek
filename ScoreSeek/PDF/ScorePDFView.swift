@@ -59,16 +59,12 @@ final class ScorePDFView: PDFView {
         postsFrameChangedNotifications = true
         clipsToBounds = true
 
-        markerOverlay.frame = bounds
-        markerOverlay.autoresizingMask = [.width, .height]
-        addSubview(markerOverlay)
-
         installOverlayObservers()
+        pageOverlayViewProvider = self
     }
 
     override func layout() {
         super.layout()
-        ensureOverlayOnTop()
         observeScrollViewIfNeeded()
         repositionOverlay()
     }
@@ -312,7 +308,6 @@ final class ScorePDFView: PDFView {
         let itemsChanged = items != currentItems
         currentItems = items
         currentDraft = draft
-        ensureOverlayOnTop()
         repositionOverlay()
         // Stamping a marker changes what the next click would do, even when the mouse is still.
         if itemsChanged { refreshCursor() }
@@ -322,13 +317,12 @@ final class ScorePDFView: PDFView {
     /// through `updateMarkers`, and returns it for use as a popover anchor.
     func showDraft(_ draft: MarkerRegion) -> NSView? {
         currentDraft = draft
-        ensureOverlayOnTop()
         repositionOverlay()
         return markerOverlay.currentDraftView()
     }
 
     func repositionOverlay() {
-        markerOverlay.frame = overlayFrame()
+        placeOverlay()
         markerOverlay.repositionMarkers(
             in: self,
             items: currentItems,
@@ -337,15 +331,20 @@ final class ScorePDFView: PDFView {
         )
     }
 
-    private func overlayFrame() -> NSRect {
-        if let scrollView = findEnclosingScrollView(in: self) {
-            let clipFrame = convert(scrollView.contentView.frame, from: scrollView)
-            let clipped = bounds.intersection(clipFrame)
-            if !clipped.isNull && !clipped.isEmpty {
-                return clipped
-            }
+    /// Lays the overlay over the visible part of the score. It goes inside the scrolled content, because macOS
+    /// only blurs that beneath the toolbar.
+    private func placeOverlay() {
+        guard let clipView = findEnclosingScrollView(in: self)?.contentView,
+              let documentView = clipView.documentView
+        else { return }
+        // PDFKit adds page views as they are needed, and replaces the document view with the document.
+        if documentView.subviews.last !== markerOverlay {
+            documentView.addSubview(markerOverlay, positioned: .above, relativeTo: nil)
         }
-        return bounds
+        markerOverlay.frame = documentView.convert(clipView.bounds, from: clipView)
+        // PDFKit zooms by scaling the document view. Undo that inside the overlay, so that borders and
+        // resize zones have the same thickness at every zoom.
+        markerOverlay.bounds = CGRect(origin: .zero, size: convert(clipView.bounds, from: clipView).size)
     }
 
     /// Converts a dragged marker's overlay frame to a page region. A moved marker lands on whichever page
@@ -549,19 +548,12 @@ final class ScorePDFView: PDFView {
 
     // MARK: - Private Scroll & View Observation
 
-    private func ensureOverlayOnTop() {
-        if markerOverlay.superview !== self {
-            addSubview(markerOverlay)
-        } else if subviews.last !== markerOverlay {
-            addSubview(markerOverlay, positioned: .above, relativeTo: nil)
-        }
-    }
-
     private func installOverlayObservers() {
         let center = NotificationCenter.default
         let names: [Notification.Name] = [
             .PDFViewScaleChanged,
             .PDFViewPageChanged,
+            .PDFViewVisiblePagesChanged,
             NSView.frameDidChangeNotification
         ]
 
@@ -614,6 +606,17 @@ final class ScorePDFView: PDFView {
             center.removeObserver(token)
         }
         overlayObservers.removeAll()
+    }
+}
+
+extension ScorePDFView: PDFPageOverlayViewProvider {
+    /// PDFKit calls this whenever it adds a page's view, often long after the last scroll or layout and without
+    /// any notification. The new view covers the markers until the overlay is moved back to the front.
+    func pdfView(_ view: PDFView, overlayViewFor page: PDFPage) -> NSView? {
+        Task { @MainActor [weak self] in
+            self?.repositionOverlay()
+        }
+        return nil
     }
 }
 

@@ -451,9 +451,9 @@ func pdfPoint(from normalizedX: Double, _ normalizedY: Double, on page: PDFPage)
 ### 6.2 Overlay Strategy (`PDFScoreView`)
 Rather than rasterizing markers into PDF annotations (which would mutate the user's original PDF file or clutter `PDFAnnotation` hit-testing across zoom levels), markers are rendered in a dedicated **transparent overlay `NSView` synchronized to `PDFView`**:
 
-1. `ScorePDFView` subclasses `PDFView` and hosts a `MarkerOverlayView` positioned over the `PDFView`'s viewport.
-2. Whenever `PDFView` scrolls (`NSView.boundsDidChangeNotification` on the enclosing `NSScrollView.contentView`), zooms (`Notification.Name.PDFViewScaleChanged`), or changes visible pages (`PDFViewPageChanged`), `MarkerOverlayView` repositions marker subviews for **only the currently visible pages** (`pdfView.visiblePages`).
-   - Limiting rendered marker views to `visiblePages` ensures smooth 60–120fps scrolling even on 300-page orchestral scores with hundreds of markers.
+1. `ScorePDFView` subclasses `PDFView` and hosts a `MarkerOverlayView` over the visible part of the score. The overlay is a subview of PDFKit's document view, inside its scroll view, because macOS only blurs scrolled content beneath the toolbar. PDFKit adds page views as they are needed, so `ScorePDFView` moves the overlay back to the front whenever it repositions it, including each time PDFKit asks for a new page's overlay view (`PDFPageOverlayViewProvider`). The overlay's bounds undo PDFKit's zoom, so borders keep the same thickness.
+2. Whenever `PDFView` scrolls (`NSView.boundsDidChangeNotification` on the enclosing `NSScrollView.contentView`), zooms (`Notification.Name.PDFViewScaleChanged`), or changes visible pages (`PDFViewPageChanged`, `PDFViewVisiblePagesChanged`), `MarkerOverlayView` repositions marker subviews for **only the currently visible pages**. These are worked out from the page layout, because `pdfView.visiblePages` lags behind scrolling.
+   - Limiting rendered marker views to visible pages ensures smooth 60–120fps scrolling even on 300-page orchestral scores with hundreds of markers.
 3. Each visible marker's frame is computed by converting its page rectangle with `pdfView.convert(pageRect, from: page)`.
 4. **Input Handling in `ScorePDFView`**:
    - **Normal click on a marker rectangle**: Handled directly by the marker view → seeks to marker (if mapped) or shows hint / binds (if unmapped + Sync mode + playing).
