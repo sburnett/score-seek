@@ -355,7 +355,7 @@ struct SidebarView: View {
         onToggle: @escaping () -> Void
     ) -> some View {
         Button(action: onToggle) {
-            HStack(spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
@@ -376,6 +376,16 @@ struct SidebarView: View {
         .buttonStyle(.plain)
     }
 
+    /// Marks the active row. In a baseline-aligned row, it is centered on the capital letters of body text.
+    private var activeDot: some View {
+        Circle()
+            .fill(Color.accentColor)
+            .frame(width: 6, height: 6)
+            .alignmentGuide(.firstTextBaseline) { dimensions in
+                dimensions[VerticalAlignment.center] + NSFont.preferredFont(forTextStyle: .body).capHeight / 2
+            }
+    }
+
     private func markerRow(_ marker: Marker, score: Score) -> some View {
         let timestamp = activeRecording?.timestamps[marker.id]
         let isActive = activeMarkerID == marker.id
@@ -388,10 +398,9 @@ struct SidebarView: View {
             return "T\(idx + 1)"
         }()
 
-        return HStack(spacing: 6) {
-            Circle()
-                .fill(isActive ? Color.accentColor : Color.clear)
-                .frame(width: 6, height: 6)
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            activeDot
+                .opacity(isActive ? 1 : 0)
 
             MarkerLabelView(
                 label: marker.label,
@@ -555,11 +564,9 @@ struct SidebarView: View {
     private func scoreRow(_ summary: ScoreSummary) -> some View {
         let isActive = libraryStore.activeScore?.id == summary.id
         return VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if isActive {
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: 6, height: 6)
+                    activeDot
                 }
                 Text(summary.title)
                     .font(.body.weight(isActive ? .semibold : .regular))
