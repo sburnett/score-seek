@@ -120,6 +120,11 @@ struct Score: Codable, Identifiable, Equatable {
         rehearsalMarkers.sorted(by: Self.compareMarkersByCoordinates)
     }
 
+    /// The label for a new rehearsal marker that isn't given one.
+    var nextRehearsalLabel: String {
+        "Practice \(rehearsalMarkers.count + 1)"
+    }
+
     /// Markers ordered by timestamp in `recording` (track order, then playback time),
     /// falling back to page coordinates when timestamps aren't available.
     func sortedMarkers(for recording: Recording?) -> [Marker] {
@@ -247,12 +252,15 @@ struct MarkerRegion: Equatable {
     var size: NormalizedSize
 }
 
-/// Something with a position on a page, which gives it a place in score order.
+/// Something drawn at a position on a page, which gives it a place in score order.
 protocol PositionedMarker {
     var id: UUID { get }
+    var label: String { get }
     var pageIndex: Int { get }
     var normalizedX: Double { get }
     var normalizedY: Double { get }
+    /// `nil` means `CoordinateMath.defaultMarkerSize`.
+    var storedSize: NormalizedSize? { get }
 }
 
 /// A place in the score to practice, independent of any recording. Coordinates work as in `Marker`.
@@ -264,6 +272,8 @@ struct RehearsalMarker: Codable, Identifiable, Equatable, PositionedMarker {
     var normalizedY: Double
     var size: NormalizedSize
     var notes: String?
+
+    var storedSize: NormalizedSize? { size }
 
     init(id: UUID = UUID(), label: String, region: MarkerRegion, notes: String? = nil) {
         self.id = id
@@ -289,6 +299,8 @@ struct Marker: Codable, Identifiable, Equatable, PositionedMarker {
     var size: NormalizedSize?
     var sectionID: UUID?
     var notes: String?
+
+    var storedSize: NormalizedSize? { size }
 
     init(
         id: UUID = UUID(),

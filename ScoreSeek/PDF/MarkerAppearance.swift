@@ -7,9 +7,13 @@ enum MarkerAppearance: Equatable {
     case unmapped
     /// A rectangle that is still being drawn.
     case draft
+    /// A place to practice, shown only in rehearsal mode.
+    case rehearsal
+    case rehearsalDraft
 
     static let cornerRadius: CGFloat = 3
     static let dashPattern: [CGFloat] = [3.5, 2.5]
+    static let sideBarWidth: CGFloat = 4
 
     init(isMapped: Bool, isActive: Bool) {
         self = isActive ? .active : (isMapped ? .mapped : .unmapped)
@@ -23,6 +27,7 @@ enum MarkerAppearance: Equatable {
         // red/green color blindness. The dashes keep it distinct from similar accent colors.
         case .unmapped: NSColor.systemOrange.withAlphaComponent(0.22)
         case .draft: NSColor.controlAccentColor.withAlphaComponent(0.2)
+        case .rehearsal, .rehearsalDraft: NSColor.systemPink.withAlphaComponent(0.16)
         }
     }
 
@@ -31,6 +36,7 @@ enum MarkerAppearance: Equatable {
         case .active, .draft: NSColor.controlAccentColor
         case .mapped: NSColor.controlAccentColor.withAlphaComponent(0.6)
         case .unmapped: NSColor.systemOrange
+        case .rehearsal, .rehearsalDraft: NSColor.systemPink
         }
     }
 
@@ -38,11 +44,22 @@ enum MarkerAppearance: Equatable {
         switch self {
         case .active: 2.5
         case .mapped: 1
-        case .unmapped, .draft: 1.5
+        case .unmapped, .draft, .rehearsal, .rehearsalDraft: 1.5
         }
     }
 
     var isDashed: Bool {
-        self == .unmapped || self == .draft
+        self == .unmapped || isDraft
     }
+
+    var isDraft: Bool {
+        self == .draft || self == .rehearsalDraft
+    }
+
+    var isRehearsal: Bool {
+        self == .rehearsal || self == .rehearsalDraft
+    }
+
+    /// A solid bar along the left side tells rehearsal markers apart when the accent color is also pink.
+    var hasSideBar: Bool { isRehearsal }
 }

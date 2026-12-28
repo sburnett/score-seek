@@ -21,6 +21,15 @@ struct PDFMarkerCallbacks {
     var onClearTimestamp: (UUID) -> Void
     var onDeleteMarker: (UUID) -> Void
     var resolveInspectorData: (UUID) -> MarkerInspectorContext?
+    var rehearsal: RehearsalMarkerCallbacks
+}
+
+struct RehearsalMarkerCallbacks {
+    /// Returns `nil` for the ID of a main marker.
+    var resolve: (UUID) -> RehearsalMarker?
+    var onDrop: (UUID, MarkerDragKind, MarkerRegion) -> Void
+    var onSave: (UUID, String, String?) -> Void
+    var onDelete: (UUID) -> Void
 }
 
 struct MarkerInspectorContext {
@@ -89,7 +98,7 @@ final class PDFViewerController {
         onPageCommitted?(resolved)
     }
 
-    func navigateToMarker(_ marker: Marker, pulse: Bool = true) {
+    func navigateToMarker(_ marker: some PositionedMarker, pulse: Bool = true) {
         guard let pdfView else { return }
         pdfView.navigateToMarker(marker, pulse: pulse)
         let resolved = pdfView.currentPageIndex
@@ -108,6 +117,59 @@ final class PDFViewerController {
         onCommit: @escaping (String, UUID?) -> Void,
         onCancel: @escaping () -> Void
     ) {
+        presentDraftPopover(for: draft, onCancel: onCancel) { finish in
+            MarkerNamingPopoverView(
+                initialLabel: initialLabel,
+                suggestedLabel: suggestedLabel,
+                sections: sections,
+                initialSectionID: initialSectionID,
+                capturedTimestampSummary: capturedTimestampSummary,
+                unmappedReason: unmappedReason,
+                onCommit: { label, sectionID in
+                    finish()
+                    onCommit(label, sectionID)
+                },
+                onCancel: {
+                    finish()
+                    onCancel()
+                }
+            )
+        }
+    }
+
+    func presentRehearsalNamingPopover(
+        for draft: MarkerRegion,
+        initialLabel: String,
+        suggestedLabel: String,
+        onCommit: @escaping (String, String?) -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        presentDraftPopover(for: draft, onCancel: onCancel) { finish in
+            RehearsalMarkerEditorView(
+                title: "New Rehearsal Marker",
+                saveTitle: "Add",
+                initialLabel: initialLabel,
+                labelPrompt: suggestedLabel,
+                initialNotes: "",
+                onSave: { label, notes in
+                    finish()
+                    onCommit(label, notes)
+                },
+                onCancel: {
+                    finish()
+                    onCancel()
+                }
+            )
+        }
+    }
+
+    /// Shows a popover beside the draft. Its content calls the closure it is given to close the popover
+    /// after saving or canceling. Closing it any other way cancels.
+    private func presentDraftPopover<Content: View>(
+        for draft: MarkerRegion,
+        onCancel: @escaping () -> Void,
+        content: (_ finish: @escaping () -> Void) -> Content
+    ) {
         // SwiftUI may not have delivered the draft to the PDF view yet, so hand it over directly.
         // If it still can't be shown, cancel rather than strand a rectangle with no naming popover.
         guard let pdfView, let anchor = pdfView.showDraft(draft) else {
@@ -115,32 +177,18 @@ final class PDFViewerController {
             return
         }
 
-        var didCommit = false
+        var isFinished = false
         pdfView.showPopover(
             content: {
-                MarkerNamingPopoverView(
-                    initialLabel: initialLabel,
-                    suggestedLabel: suggestedLabel,
-                    sections: sections,
-                    initialSectionID: initialSectionID,
-                    capturedTimestampSummary: capturedTimestampSummary,
-                    unmappedReason: unmappedReason,
-                    onCommit: { label, sectionID in
-                        didCommit = true
-                        pdfView.closeActivePopover()
-                        onCommit(label, sectionID)
-                    },
-                    onCancel: {
-                        didCommit = true
-                        pdfView.closeActivePopover()
-                        onCancel()
-                    }
-                )
+                content {
+                    isFinished = true
+                    pdfView.closeActivePopover()
+                }
             },
             relativeTo: anchor,
             behavior: .transient,
             onClose: {
-                if !didCommit {
+                if !isFinished {
                     onCancel()
                 }
             }
@@ -169,6 +217,7 @@ struct PDFScoreView: NSViewRepresentable {
     let savedZoomFactor: Double
     let savedPageIndex: Int
     let isAddMarkerMode: Bool
+    let isRehearsalMode: Bool
     let markerItems: [MarkerDisplayItem]
     let draftPlacement: MarkerRegion?
     let controller: PDFViewerController
@@ -193,6 +242,7 @@ struct PDFScoreView: NSViewRepresentable {
         controller.onPageCommitted = onPageChanged
 
         pdfView.isAddMarkerMode = isAddMarkerMode
+        pdfView.isRehearsalMode = isRehearsalMode
         context.coordinator.loadIfNeeded(
             in: pdfView,
             scoreID: scoreID,
@@ -213,6 +263,7 @@ struct PDFScoreView: NSViewRepresentable {
         context.coordinator.onPageChanged = onPageChanged
 
         pdfView.isAddMarkerMode = isAddMarkerMode
+        pdfView.isRehearsalMode = isRehearsalMode
         context.coordinator.loadIfNeeded(
             in: pdfView,
             scoreID: scoreID,
@@ -328,7 +379,13 @@ struct PDFScoreView: NSViewRepresentable {
             }
             overlay.onDropMarker = { [weak self, weak pdfView] id, kind, frame in
                 guard let self, let pdfView else { return }
-                if let marker = self.callbacks.resolveInspectorData(id)?.marker,
+                if let marker = self.callbacks.rehearsal.resolve(id) {
+                    if let region = pdfView.resolveDrop(frame, kind: kind, currentPageIndex: marker.pageIndex) {
+                        self.callbacks.rehearsal.onDrop(id, kind, region)
+                    } else {
+                        pdfView.repositionOverlay()
+                    }
+                } else if let marker = self.callbacks.resolveInspectorData(id)?.marker,
                    let region = pdfView.resolveDrop(frame, kind: kind, currentPageIndex: marker.pageIndex) {
                     self.callbacks.onDropMarker(id, kind, region)
                 } else {
@@ -397,7 +454,32 @@ struct PDFScoreView: NSViewRepresentable {
             )
         }
 
+        private func presentRehearsalEditor(for marker: RehearsalMarker, anchorView: NSView) {
+            pdfView?.showPopover(
+                content: { [weak self, weak pdfView] in
+                    RehearsalMarkerEditorView(
+                        marker: marker,
+                        onSave: { label, notes in
+                            pdfView?.closeActivePopover()
+                            self?.callbacks.rehearsal.onSave(marker.id, label, notes)
+                        },
+                        onDelete: {
+                            pdfView?.closeActivePopover()
+                            self?.callbacks.rehearsal.onDelete(marker.id)
+                        },
+                        onCancel: { pdfView?.closeActivePopover() }
+                    )
+                },
+                relativeTo: anchorView,
+                behavior: .transient
+            )
+        }
+
         private func presentInspector(for markerID: UUID, anchorView: NSView) {
+            if let marker = callbacks.rehearsal.resolve(markerID) {
+                presentRehearsalEditor(for: marker, anchorView: anchorView)
+                return
+            }
             guard let pdfView,
                   let ctx = callbacks.resolveInspectorData(markerID)
             else { return }
@@ -440,9 +522,21 @@ struct PDFScoreView: NSViewRepresentable {
         }
 
         private func buildContextMenu(for markerID: UUID, anchorView: NSView) -> NSMenu? {
-            guard let ctx = callbacks.resolveInspectorData(markerID) else { return nil }
             let menu = NSMenu()
             menu.autoenablesItems = false
+
+            if let marker = callbacks.rehearsal.resolve(markerID) {
+                menu.addItem(ClosureMenuItem(title: "Edit Rehearsal Marker…") { [weak self] in
+                    self?.presentRehearsalEditor(for: marker, anchorView: anchorView)
+                })
+                menu.addItem(.separator())
+                menu.addItem(ClosureMenuItem(title: "Delete Rehearsal Marker") { [weak self] in
+                    self?.callbacks.rehearsal.onDelete(markerID)
+                })
+                return menu
+            }
+
+            guard let ctx = callbacks.resolveInspectorData(markerID) else { return nil }
 
             let inspectItem = ClosureMenuItem(title: "Edit / Inspect Marker…") { [weak self] in
                 self?.presentInspector(for: markerID, anchorView: anchorView)

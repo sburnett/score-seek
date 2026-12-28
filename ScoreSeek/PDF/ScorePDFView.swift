@@ -17,6 +17,13 @@ final class ScorePDFView: PDFView {
         }
     }
 
+    /// Whether newly drawn rectangles become rehearsal markers.
+    var isRehearsalMode: Bool = false {
+        didSet {
+            if oldValue != isRehearsalMode { repositionOverlay() }
+        }
+    }
+
     /// Called on mouse-down, so the audio time can be captured before the user spends time drawing.
     /// The returned closure is called with the finished region on mouse-up.
     var onBeginPlacement: (() -> (MarkerRegion) -> Void)?
@@ -327,6 +334,7 @@ final class ScorePDFView: PDFView {
             in: self,
             items: currentItems,
             draftPlacement: regionBeingDrawn ?? currentDraft,
+            draftAppearance: isRehearsalMode ? .rehearsalDraft : .draft,
             isAddMarkerMode: isAddMarkerMode
         )
     }
@@ -394,7 +402,7 @@ final class ScorePDFView: PDFView {
     }
 
     /// Scrolls `marker` to near the top of the view.
-    func navigateToMarker(_ marker: Marker, pulse: Bool = true) {
+    func navigateToMarker(_ marker: some PositionedMarker, pulse: Bool = true) {
         guard let viewport = visibleScrollArea,
               let rect = scrollRect(of: marker, in: viewport)
         else { return }
@@ -408,7 +416,7 @@ final class ScorePDFView: PDFView {
         }
     }
 
-    private func page(of marker: Marker) -> PDFPage? {
+    private func page(of marker: some PositionedMarker) -> PDFPage? {
         guard let document, marker.pageIndex >= 0, marker.pageIndex < document.pageCount else { return nil }
         return document.page(at: marker.pageIndex)
     }
@@ -428,7 +436,7 @@ final class ScorePDFView: PDFView {
     }
 
     /// The marker's rect relative to the top-left corner of `area`, with y increasing downwards.
-    private func scrollRect(of marker: Marker, in area: CGRect) -> CGRect? {
+    private func scrollRect(of marker: some PositionedMarker, in area: CGRect) -> CGRect? {
         guard let page = page(of: marker),
               let clipView = findEnclosingScrollView(in: self)?.contentView
         else { return nil }

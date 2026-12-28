@@ -13,7 +13,14 @@ struct MarkerLabelView: View {
             .lineLimit(1)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(shape.fill(Color(nsColor: appearance.fillColor)))
+            .background(alignment: .leading) {
+                if appearance.hasSideBar {
+                    Color(nsColor: appearance.borderColor)
+                        .frame(width: MarkerAppearance.sideBarWidth)
+                }
+            }
+            .background(Color(nsColor: appearance.fillColor))
+            .clipShape(shape)
             .overlay(
                 shape.strokeBorder(
                     Color(nsColor: appearance.borderColor),

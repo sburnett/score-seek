@@ -60,6 +60,8 @@ struct MainWindowView: View {
     @State private var pendingRestamp: PendingRestamp?
     @State private var pendingClear: PendingClear?
 
+    private var isRehearsalMode: Bool { sidebarTab == .rehearsal }
+
     private func shownPanelWidths(inWindowOfWidth windowWidth: CGFloat) -> PanelWidths {
         PanelWidths(
             sidebar: isSidebarVisible ? requestedSidebarWidth : nil,
@@ -100,7 +102,8 @@ struct MainWindowView: View {
                             onNudgeMarker: nudgeMarkerTimestamp,
                             onSetExactMarkerTime: setExactMarkerTimestamp,
                             onClearMarkerTimestamp: requestClearTimestamp,
-                            onDeleteMarker: { id in libraryStore.deleteMarker(id: id) }
+                            onDeleteMarker: { id in libraryStore.deleteMarker(id: id) },
+                            onShowRehearsalMarker: { pdfController.navigateToMarker($0) }
                         )
                         PanelDivider(
                             label: "Sidebar Width",
@@ -292,6 +295,11 @@ struct MainWindowView: View {
                 playbackEngine.openYouTubeMusicHome()
             }
         }
+        .onChange(of: isRehearsalMode) { _, _ in
+            // A popover may belong to a marker that is about to disappear, or to a draft of the other kind.
+            draftPlacement = nil
+            pdfController.closePopover()
+        }
         .onChange(of: libraryStore.activeScore?.id) { _, newID in
             draftPlacement = nil
             pdfController.closePopover()
@@ -424,6 +432,7 @@ struct MainWindowView: View {
                         savedZoomFactor: score.viewState.zoomFactor,
                         savedPageIndex: score.viewState.lastPageIndex,
                         isAddMarkerMode: isAddMarkerMode,
+                        isRehearsalMode: isRehearsalMode,
                         markerItems: markerDisplayItems(for: score),
                         draftPlacement: draftPlacement,
                         controller: pdfController,
@@ -437,7 +446,17 @@ struct MainWindowView: View {
                     )
 
                     HStack(spacing: 8) {
-                        if isAddMarkerMode {
+                        if isRehearsalMode {
+                            Label(
+                                isAddMarkerMode ? "Rehearsal Mode — Drag to mark a passage" : "Rehearsal Mode",
+                                systemImage: "music.note.list"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.pink, in: Capsule())
+                        } else if isAddMarkerMode {
                             Label("Add / Sync Mode — Click to place or bind", systemImage: "mappin.circle.fill")
                                 .font(.caption)
                                 .foregroundStyle(.white)
@@ -524,7 +543,8 @@ struct MainWindowView: View {
     private func markerDisplayItems(for score: Score) -> [MarkerDisplayItem] {
         let recording = session.activeRecording
         let activeID = session.activeMarkerID
-        return score.markers.map { marker in
+        let rehearsalItems = isRehearsalMode ? score.rehearsalMarkers.map(MarkerDisplayItem.init(rehearsalMarker:)) : []
+        return rehearsalItems + score.markers.map { marker in
             let ts = recording?.timestamps[marker.id]
             let tooltip: String
             if let ts, let recording {
@@ -593,12 +613,30 @@ struct MainWindowView: View {
                     canRestampCurrentTime: session.currentStampTarget != nil,
                     currentPlaybackSummary: session.currentStampSummary
                 )
-            }
+            },
+            rehearsal: RehearsalMarkerCallbacks(
+                resolve: { id in
+                    libraryStore.activeScore?.rehearsalMarkers.first { $0.id == id }
+                },
+                onDrop: { id, kind, region in
+                    libraryStore.setRehearsalMarkerRegion(
+                        id: id,
+                        region: region,
+                        actionName: kind == .move ? "Move Rehearsal Marker" : "Resize Rehearsal Marker"
+                    )
+                },
+                onSave: { id, label, notes in
+                    libraryStore.updateRehearsalMarker(id: id, label: label, notes: .some(notes))
+                },
+                onDelete: { libraryStore.deleteRehearsalMarker(id: $0) }
+            )
         )
     }
 
     /// Captures the timestamp at mouse-down if playing; the returned closure names and saves the marker once drawn.
     private func beginMarkerPlacement() -> (MarkerRegion) -> Void {
+        if isRehearsalMode { return nameRehearsalMarker }
+
         let captured = session.placementStampTarget
         let unmappedReason = session.placementUnmappedReason
         let capturedSummary: String? = captured.map { target in
@@ -617,6 +655,26 @@ struct MainWindowView: View {
                 captured: captured,
                 capturedSummary: capturedSummary,
                 unmappedReason: unmappedReason
+            )
+        }
+    }
+
+    private func nameRehearsalMarker(in region: MarkerRegion) {
+        guard let score = libraryStore.activeScore else { return }
+        draftPlacement = region
+
+        DispatchQueue.main.async {
+            pdfController.presentRehearsalNamingPopover(
+                for: region,
+                initialLabel: pdfController.labelText(in: region) ?? "",
+                suggestedLabel: score.nextRehearsalLabel,
+                onCommit: { label, notes in
+                    draftPlacement = nil
+                    libraryStore.addRehearsalMarker(label: label, region: region, notes: notes)
+                },
+                onCancel: {
+                    draftPlacement = nil
+                }
             )
         }
     }

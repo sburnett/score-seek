@@ -123,6 +123,14 @@ A lightweight **Manage Recordings** popover/sheet allows renaming recordings, ad
   - **Clear Timestamp (This Recording)**: Unmaps the marker for the active recording without deleting it from the score or other recordings. Asks for confirmation.
   - **Delete Marker**: Removes the marker from the score (and all recordings), with Undo (`⌘Z`) support.
 
+#### Rehearsal Markers
+- Selecting the sidebar's **Rehearsal** tab turns on **rehearsal mode**; leaving the tab turns it off. Hiding the sidebar doesn't change it, so the score shows a pink "Rehearsal Mode" badge.
+- Rehearsal markers are places to practice. They have a label and optional notes, but no section, and no timestamps in any recording. Playback, auto-follow and next/previous marker ignore them.
+- They are only visible in rehearsal mode: a pink tint with a solid bar along the left side, which tells them apart from main markers when the accent color is also pink.
+- Main markers stay visible and work as usual. They are drawn above rehearsal markers, which can cover whole passages.
+- In rehearsal mode, drawing a rectangle creates a rehearsal marker. Clicking one opens its editor. Moving, resizing and Undo work as for main markers.
+- The tab lists them in score order. Clicking a row scrolls the PDF without affecting playback.
+
 ### 2.5 Central Marker List
 - Located in the left sidebar (with a quick search/filter field for rehearsal marks).
 - **Ordering**: Always ordered by **score position** (`pageIndex` ascending, then top-to-bottom `y`, then left-to-right `x`). This guarantees a consistent order even when one recording splits a symphony into four movement tracks and another recording is a single continuous video.

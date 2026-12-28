@@ -3,6 +3,8 @@ import SwiftUI
 
 enum SidebarTab: String, CaseIterable, Identifiable {
     case markers = "Markers"
+    /// Showing this tab is what turns on rehearsal mode.
+    case rehearsal = "Rehearsal"
     case library = "Library"
 
     var id: String { rawValue }
@@ -28,6 +30,7 @@ struct SidebarView: View {
     let onSetExactMarkerTime: (UUID, Double) -> Void
     let onClearMarkerTimestamp: (UUID) -> Void
     let onDeleteMarker: (UUID) -> Void
+    let onShowRehearsalMarker: (RehearsalMarker) -> Void
 
     @State private var librarySearchText: String = ""
     @State private var markerSearchText: String = ""
@@ -46,6 +49,7 @@ struct SidebarView: View {
     @State private var renamingSection: ScoreSection?
     @State private var renameSectionText: String = ""
     @State private var inspectingMarkerID: UUID?
+    @State private var editingRehearsalMarker: RehearsalMarker?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -63,6 +67,8 @@ struct SidebarView: View {
             switch selectedTab {
             case .markers:
                 markersPane
+            case .rehearsal:
+                rehearsalPane
             case .library:
                 libraryPane
             }
@@ -83,6 +89,20 @@ struct SidebarView: View {
         }
         .sheet(item: $renamingSection) { section in
             renameSectionSheet(for: section)
+        }
+        .sheet(item: $editingRehearsalMarker) { marker in
+            RehearsalMarkerEditorView(
+                marker: marker,
+                onSave: { label, notes in
+                    libraryStore.updateRehearsalMarker(id: marker.id, label: label, notes: .some(notes))
+                    editingRehearsalMarker = nil
+                },
+                onDelete: {
+                    libraryStore.deleteRehearsalMarker(id: marker.id)
+                    editingRehearsalMarker = nil
+                },
+                onCancel: { editingRehearsalMarker = nil }
+            )
         }
         .sheet(item: Binding(
             get: { inspectingMarkerID.flatMap { id in libraryStore.activeScore?.markers.first(where: { $0.id == id }) } },
@@ -462,6 +482,96 @@ struct SidebarView: View {
                 onDelete: { onDeleteMarker(marker.id) }
             )
             .equatable()
+        }
+    }
+
+    // MARK: - Rehearsal Tab
+
+    @ViewBuilder
+    private var rehearsalPane: some View {
+        if let score = libraryStore.activeScore {
+            let markers = score.sortedRehearsalMarkers
+            if markers.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "music.note.list")
+                        .font(.title2)
+                        .foregroundStyle(.tertiary)
+                    Text("Nothing to rehearse yet")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Text("While this tab is open, Option-drag over a passage on the PDF to mark it for practice.")
+                        .font(.subheadline)
+                        .foregroundStyle(.tertiary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding()
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(markers) { marker in
+                            rehearsalRow(marker)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                }
+            }
+
+            Divider()
+
+            HStack {
+                Spacer()
+                Text("\(markers.count) to rehearse")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+        } else {
+            VStack(spacing: 8) {
+                Text("No score open")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Button("Import PDF…", action: onImportPDF)
+                    .controlSize(.small)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding()
+        }
+    }
+
+    private func rehearsalRow(_ marker: RehearsalMarker) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                MarkerLabelView(label: marker.label, appearance: .rehearsal)
+                Spacer(minLength: 4)
+                Text("p.\(marker.pageIndex + 1)")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+            }
+            if let notes = marker.notes {
+                Text(notes)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 5)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            onShowRehearsalMarker(marker)
+        }
+        .contextMenu {
+            Button("Edit Rehearsal Marker…") {
+                editingRehearsalMarker = marker
+            }
+            Divider()
+            Button("Delete Rehearsal Marker", role: .destructive) {
+                libraryStore.deleteRehearsalMarker(id: marker.id)
+            }
         }
     }
 

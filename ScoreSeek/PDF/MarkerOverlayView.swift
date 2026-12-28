@@ -2,11 +2,35 @@ import AppKit
 import PDFKit
 import QuartzCore
 
-struct MarkerDisplayItem: Equatable {
-    let marker: Marker
-    let isMapped: Bool
-    let isActive: Bool
+struct MarkerDisplayItem: Equatable, PositionedMarker {
+    let id: UUID
+    let label: String
+    let pageIndex: Int
+    let normalizedX: Double
+    let normalizedY: Double
+    let storedSize: NormalizedSize?
+    let appearance: MarkerAppearance
     let tooltip: String
+
+    init(marker: Marker, isMapped: Bool, isActive: Bool, tooltip: String) {
+        self.init(marker, appearance: MarkerAppearance(isMapped: isMapped, isActive: isActive), tooltip: tooltip)
+    }
+
+    init(rehearsalMarker marker: RehearsalMarker) {
+        let notes = marker.notes ?? ""
+        self.init(marker, appearance: .rehearsal, tooltip: notes.isEmpty ? marker.label : "\(marker.label)\n\(notes)")
+    }
+
+    private init(_ marker: some PositionedMarker, appearance: MarkerAppearance, tooltip: String) {
+        id = marker.id
+        label = marker.label
+        pageIndex = marker.pageIndex
+        normalizedX = marker.normalizedX
+        normalizedY = marker.normalizedY
+        storedSize = marker.storedSize
+        self.appearance = appearance
+        self.tooltip = tooltip
+    }
 }
 
 final class MarkerOverlayView: NSView {
@@ -66,6 +90,7 @@ final class MarkerOverlayView: NSView {
         in pdfView: ScorePDFView,
         items: [MarkerDisplayItem],
         draftPlacement: MarkerRegion?,
+        draftAppearance: MarkerAppearance,
         isAddMarkerMode: Bool
     ) {
         guard let document = pdfView.document else {
@@ -75,7 +100,7 @@ final class MarkerOverlayView: NSView {
 
         // PDFKit updates `visiblePages` some time after scrolling, without saying when, so use the layout instead.
         var visiblePageMap: [Int: PDFPage] = [:]
-        for index in Set(items.map(\.marker.pageIndex) + [draftPlacement?.pageIndex].compactMap { $0 }) {
+        for index in Set(items.map(\.pageIndex) + [draftPlacement?.pageIndex].compactMap { $0 }) {
             guard index >= 0, index < document.pageCount, let page = document.page(at: index) else { continue }
             if pdfView.convert(page.bounds(for: .cropBox), from: page).intersects(pdfView.bounds) {
                 visiblePageMap[index] = page
@@ -85,29 +110,30 @@ final class MarkerOverlayView: NSView {
         var visibleIDs = Set<UUID>()
 
         for item in items {
-            guard let page = visiblePageMap[item.marker.pageIndex] else { continue }
-            visibleIDs.insert(item.marker.id)
+            guard let page = visiblePageMap[item.pageIndex] else { continue }
+            visibleIDs.insert(item.id)
 
             let markerView: MarkerRegionView
-            if let existing = markerViews[item.marker.id] {
+            if let existing = markerViews[item.id] {
                 markerView = existing
             } else {
-                markerView = MarkerRegionView(markerID: item.marker.id)
+                markerView = MarkerRegionView(markerID: item.id)
                 wireMarkerCallbacks(markerView)
-                addSubview(markerView)
-                markerViews[item.marker.id] = markerView
+                // Rehearsal markers can cover whole passages, so keep the main markers clickable above them.
+                addSubview(markerView, positioned: item.appearance.isRehearsal ? .below : .above, relativeTo: nil)
+                markerViews[item.id] = markerView
             }
 
             markerView.configure(
-                accessibilityLabel: item.marker.label,
-                style: MarkerAppearance(isMapped: item.isMapped, isActive: item.isActive),
+                accessibilityLabel: item.label,
+                style: item.appearance,
                 isAddMarkerMode: isAddMarkerMode,
                 tooltip: item.tooltip
             )
 
             // Do not fight the user's cursor while actively dragging this marker.
-            if draggingMarkerID != item.marker.id {
-                let pageRect = CoordinateMath.pdfRect(for: item.marker, on: page)
+            if draggingMarkerID != item.id {
+                let pageRect = CoordinateMath.pdfRect(for: item, on: page)
                 markerView.frame = convert(pdfView.convert(pageRect, from: page), from: pdfView)
                 markerView.isHidden = !markerView.frame.intersects(bounds)
             } else {
@@ -133,7 +159,7 @@ final class MarkerOverlayView: NSView {
 
             markerView.configure(
                 accessibilityLabel: "New marker",
-                style: .draft,
+                style: draftAppearance,
                 isAddMarkerMode: true,
                 tooltip: "New marker"
             )
@@ -185,7 +211,10 @@ final class MarkerOverlayView: NSView {
         markerView.canBind = { [weak self] in self?.canBindMarkers?() ?? false }
         markerView.onLeftClick = { [weak self] id, isMapped, isOptionHeld, isAddMode, view in
             guard let self else { return }
-            if isOptionHeld {
+            if (view as? MarkerRegionView)?.isRehearsal == true {
+                // There is no time to seek to or stamp.
+                self.onInspectMarker?(id, view)
+            } else if isOptionHeld {
                 self.onBindMarker?(id, view)
             } else if isAddMode && !isMapped {
                 self.onSyncMarker?(id, view)
@@ -239,6 +268,7 @@ final class MarkerRegionView: NSView {
     var canBind: (() -> Bool)?
 
     private var style: MarkerAppearance = .mapped
+    var isRehearsal: Bool { style.isRehearsal }
     private var isMapped: Bool { style == .mapped || style == .active }
     private var isAddMarkerMode: Bool = false
 
@@ -323,6 +353,15 @@ final class MarkerRegionView: NSView {
         style.fillColor.setFill()
         path.fill()
 
+        if style.hasSideBar {
+            NSGraphicsContext.saveGraphicsState()
+            path.addClip()
+            style.borderColor.setFill()
+            let barWidth = min(MarkerAppearance.sideBarWidth, rect.width / 4)
+            NSRect(x: rect.minX, y: rect.minY, width: barWidth, height: rect.height).fill()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+
         style.borderColor.setStroke()
         path.lineWidth = lineWidth
         if style.isDashed {
@@ -365,7 +404,7 @@ final class MarkerRegionView: NSView {
     /// The cursor for what a drag or click starting at `point` would do. Overwriting a timestamp takes
     /// priority over moving and resizing, because a click anywhere on the marker does it.
     func cursor(at point: CGPoint, optionHeld: Bool) -> NSCursor {
-        if style == .draft { return .arrow }
+        if style.isDraft { return .arrow }
         if optionHeld, isMapped, canBind?() == true { return Self.restampCursor }
         guard isAddMarkerMode || optionHeld else { return .pointingHand }
         return Self.resizeCursor(for: resizeEdges(at: point)) ?? .openHand

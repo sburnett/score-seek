@@ -447,7 +447,7 @@ final class LibraryStore {
         guard let score = activeScore else { return nil }
         let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
         let marker = RehearsalMarker(
-            label: trimmed.isEmpty ? "Practice \(score.rehearsalMarkers.count + 1)" : trimmed,
+            label: trimmed.isEmpty ? score.nextRehearsalLabel : trimmed,
             region: region,
             notes: notes
         )

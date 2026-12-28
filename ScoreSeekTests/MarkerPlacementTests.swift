@@ -184,6 +184,62 @@ final class MarkerPlacementTests: XCTestCase {
         XCTAssertEqual(try action(isMapped: true, addMode: true, option: true), ["bind"])
     }
 
+    func testClickingRehearsalMarkerOnlyOpensItsEditor() throws {
+        let marker = RehearsalMarker(
+            label: "Run",
+            region: MarkerRegion(
+                pageIndex: 0,
+                normalizedX: 0.5,
+                normalizedY: 0.5,
+                size: NormalizedSize(width: 0.2, height: 0.2)
+            )
+        )
+        pdfView.updateMarkers([MarkerDisplayItem(rehearsalMarker: marker)], draft: nil)
+        var actions: [String] = []
+        let overlay = pdfView.markerOverlay
+        overlay.onBindMarker = { _, _ in actions.append("bind") }
+        overlay.onSyncMarker = { _, _ in actions.append("sync") }
+        overlay.onSelectMappedMarker = { _ in actions.append("seek") }
+        overlay.onUnmappedHint = { _, _ in actions.append("hint") }
+        overlay.onInspectMarker = { _, _ in actions.append("edit") }
+        let view = try XCTUnwrap(overlay.markerView(for: marker.id))
+        let center = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+
+        for (addMode, modifiers) in [(false, []), (true, []), (true, .option)] as [(Bool, NSEvent.ModifierFlags)] {
+            pdfView.isAddMarkerMode = addMode
+            actions = []
+            try click(atWindowPoint: center, modifiers: modifiers)
+            XCTAssertEqual(actions, ["edit"])
+        }
+
+        pdfView.updateMarkers([], draft: nil)
+        XCTAssertNil(overlay.markerView(for: marker.id))
+    }
+
+    func testMainMarkerStaysClickableInsideRehearsalMarker() throws {
+        let main = Marker(label: "A", pageIndex: 0, normalizedX: 0.5, normalizedY: 0.5)
+        let passage = RehearsalMarker(
+            label: "Run",
+            region: MarkerRegion(
+                pageIndex: 0,
+                normalizedX: 0.5,
+                normalizedY: 0.5,
+                size: NormalizedSize(width: 0.6, height: 0.4)
+            )
+        )
+        let mainItem = MarkerDisplayItem(marker: main, isMapped: true, isActive: false, tooltip: "A")
+        // The main marker is already on the score when rehearsal mode adds the passage.
+        pdfView.updateMarkers([mainItem], draft: nil)
+        pdfView.updateMarkers([MarkerDisplayItem(rehearsalMarker: passage), mainItem], draft: nil)
+
+        var sought: UUID?
+        let overlay = pdfView.markerOverlay
+        overlay.onSelectMappedMarker = { sought = $0 }
+        let view = try XCTUnwrap(overlay.markerView(for: main.id))
+        try click(atWindowPoint: view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil))
+        XCTAssertEqual(sought, main.id)
+    }
+
     func testClickPlacesDefaultSizedRectangle() throws {
         try click(at: blankPoint, modifiers: .option)
         let rect = try pageRect(XCTUnwrap(placements.first))

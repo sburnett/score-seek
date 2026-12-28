@@ -13,6 +13,7 @@ When you study or practice a piece with a recording, finding the same place in b
 - **Auto-follow:** the score scrolls to keep up with the music.
 - **Compare recordings:** attach several recordings to one score. Markers belong to the score, and each recording has its own timestamps for them.
 - **Multi-track recordings:** albums and playlists with a track per movement play through in order.
+- **Rehearsal markers:** mark the passages you want to practice, separately from the markers linked to the recording. They only appear while the sidebar's Rehearsal tab is selected.
 - **Practice controls:** change playback speed, skip in small steps, or jump between markers from the keyboard.
 
 Audio plays through YouTube's own web player, embedded in the app. score-seek doesn't download recordings, and it needs an internet connection to play them. It is not affiliated with YouTube or Google, and changes to their sites may break it.

@@ -93,11 +93,11 @@ enum CoordinateMath {
         )
     }
 
-    static func pdfRect(for marker: Marker, on page: PDFPage) -> CGRect {
+    static func pdfRect(for marker: some PositionedMarker, on page: PDFPage) -> CGRect {
         pdfRect(
             centerX: marker.normalizedX,
             centerY: marker.normalizedY,
-            size: marker.size,
+            size: marker.storedSize,
             in: page.bounds(for: .cropBox)
         )
     }
