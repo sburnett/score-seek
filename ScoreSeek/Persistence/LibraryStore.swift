@@ -246,6 +246,7 @@ final class LibraryStore {
     private struct ScoreContentSnapshot: Equatable {
         let sections: [ScoreSection]
         let markers: [Marker]
+        let rehearsalMarkers: [RehearsalMarker]
         let recordings: [Recording]
     }
 
@@ -254,6 +255,7 @@ final class LibraryStore {
         let before = ScoreContentSnapshot(
             sections: currentScore.sections,
             markers: currentScore.markers,
+            rehearsalMarkers: currentScore.rehearsalMarkers,
             recordings: currentScore.recordings
         )
 
@@ -263,6 +265,7 @@ final class LibraryStore {
         let after = ScoreContentSnapshot(
             sections: updated.sections,
             markers: updated.markers,
+            rehearsalMarkers: updated.rehearsalMarkers,
             recordings: updated.recordings
         )
         guard before != after else { return }
@@ -281,6 +284,7 @@ final class LibraryStore {
         updateActiveScore({ score in
             score.sections = target.sections
             score.markers = target.markers
+            score.rehearsalMarkers = target.rehearsalMarkers
             score.recordings = target.recordings
         }, immediate: false)
 
@@ -434,6 +438,54 @@ final class LibraryStore {
             for idx in score.recordings.indices {
                 score.recordings[idx].timestamps.removeValue(forKey: id)
             }
+        }
+    }
+
+    /// An empty label is replaced with a numbered one.
+    @discardableResult
+    func addRehearsalMarker(label: String, region: MarkerRegion, notes: String? = nil) -> RehearsalMarker? {
+        guard let score = activeScore else { return nil }
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let marker = RehearsalMarker(
+            label: trimmed.isEmpty ? "Practice \(score.rehearsalMarkers.count + 1)" : trimmed,
+            region: region,
+            notes: notes
+        )
+        performUndoableScoreEdit(actionName: "Add Rehearsal Marker") { score in
+            score.rehearsalMarkers.append(marker)
+        }
+        return marker
+    }
+
+    /// Leaves the label alone if the new one is empty.
+    func updateRehearsalMarker(id: UUID, label: String? = nil, notes: String?? = nil) {
+        performUndoableScoreEdit(actionName: "Edit Rehearsal Marker") { score in
+            guard let idx = score.rehearsalMarkers.firstIndex(where: { $0.id == id }) else { return }
+            if let trimmed = label?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+                score.rehearsalMarkers[idx].label = trimmed
+            }
+            if let notes {
+                score.rehearsalMarkers[idx].notes = notes
+            }
+        }
+    }
+
+    func setRehearsalMarkerRegion(id: UUID, region: MarkerRegion, actionName: String) {
+        performUndoableScoreEdit(actionName: actionName) { score in
+            guard let idx = score.rehearsalMarkers.firstIndex(where: { $0.id == id }) else { return }
+            let existing = score.rehearsalMarkers[idx]
+            score.rehearsalMarkers[idx] = RehearsalMarker(
+                id: existing.id,
+                label: existing.label,
+                region: region,
+                notes: existing.notes
+            )
+        }
+    }
+
+    func deleteRehearsalMarker(id: UUID) {
+        performUndoableScoreEdit(actionName: "Delete Rehearsal Marker") { score in
+            score.rehearsalMarkers.removeAll { $0.id == id }
         }
     }
 

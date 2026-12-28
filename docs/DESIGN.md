@@ -245,6 +245,7 @@ struct Score: Codable, Identifiable {
     var pdfReference: PDFFileReference
     var sections: [ScoreSection]
     var markers: [Marker]
+    var rehearsalMarkers: [RehearsalMarker]  // Decoded as empty if missing (older files)
     var recordings: [Recording]
     var viewState: ScoreViewState
     var createdAt: Date
@@ -281,6 +282,17 @@ struct Marker: Codable, Identifiable {
     /// Fraction of the page cropBox; nil for markers saved before rectangles existed.
     var size: NormalizedSize?
     var sectionID: UUID?
+    var notes: String?
+}
+
+/// A place to practice, independent of any recording. Coordinates work as in Marker.
+struct RehearsalMarker: Codable, Identifiable {
+    let id: UUID
+    var label: String
+    var pageIndex: Int
+    var normalizedX: Double
+    var normalizedY: Double
+    var size: NormalizedSize
     var notes: String?
 }
 

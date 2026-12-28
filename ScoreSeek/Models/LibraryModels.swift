@@ -62,6 +62,8 @@ struct Score: Codable, Identifiable, Equatable {
     var pdfReference: PDFFileReference
     var sections: [ScoreSection]
     var markers: [Marker]
+    /// Places to practice. Unlike `markers`, these have no timestamps in recordings.
+    var rehearsalMarkers: [RehearsalMarker]
     var recordings: [Recording]
     var viewState: ScoreViewState
     var createdAt: Date
@@ -75,6 +77,7 @@ struct Score: Codable, Identifiable, Equatable {
         pdfReference: PDFFileReference,
         sections: [ScoreSection] = [],
         markers: [Marker] = [],
+        rehearsalMarkers: [RehearsalMarker] = [],
         recordings: [Recording] = [],
         viewState: ScoreViewState = ScoreViewState(),
         createdAt: Date = Date(),
@@ -87,13 +90,14 @@ struct Score: Codable, Identifiable, Equatable {
         self.pdfReference = pdfReference
         self.sections = sections
         self.markers = markers
+        self.rehearsalMarkers = rehearsalMarkers
         self.recordings = recordings
         self.viewState = viewState
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
 
-    static func compareMarkersByCoordinates(_ lhs: Marker, _ rhs: Marker) -> Bool {
+    static func compareMarkersByCoordinates<M: PositionedMarker>(_ lhs: M, _ rhs: M) -> Bool {
         if lhs.pageIndex != rhs.pageIndex {
             return lhs.pageIndex < rhs.pageIndex
         }
@@ -109,6 +113,11 @@ struct Score: Codable, Identifiable, Equatable {
     /// Markers ordered strictly by page coordinates (page, top-to-bottom, left-to-right).
     var sortedMarkers: [Marker] {
         markers.sorted(by: Self.compareMarkersByCoordinates)
+    }
+
+    /// Rehearsal markers ordered by page coordinates (page, top-to-bottom, left-to-right).
+    var sortedRehearsalMarkers: [RehearsalMarker] {
+        rehearsalMarkers.sorted(by: Self.compareMarkersByCoordinates)
     }
 
     /// Markers ordered by timestamp in `recording` (track order, then playback time),
@@ -186,6 +195,25 @@ struct Score: Codable, Identifiable, Equatable {
     }
 }
 
+extension Score {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        composer = try container.decodeIfPresent(String.self, forKey: .composer)
+        notes = try container.decodeIfPresent(String.self, forKey: .notes)
+        pdfReference = try container.decode(PDFFileReference.self, forKey: .pdfReference)
+        sections = try container.decode([ScoreSection].self, forKey: .sections)
+        markers = try container.decode([Marker].self, forKey: .markers)
+        // Missing from scores saved before rehearsal markers existed.
+        rehearsalMarkers = try container.decodeIfPresent([RehearsalMarker].self, forKey: .rehearsalMarkers) ?? []
+        recordings = try container.decode([Recording].self, forKey: .recordings)
+        viewState = try container.decode(ScoreViewState.self, forKey: .viewState)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+    }
+}
+
 struct PDFFileReference: Codable, Equatable {
     /// Base64-encoded macOS URL bookmark data (tracks moves/renames on local volume).
     var bookmarkData: Data?
@@ -219,7 +247,36 @@ struct MarkerRegion: Equatable {
     var size: NormalizedSize
 }
 
-struct Marker: Codable, Identifiable, Equatable {
+/// Something with a position on a page, which gives it a place in score order.
+protocol PositionedMarker {
+    var id: UUID { get }
+    var pageIndex: Int { get }
+    var normalizedX: Double { get }
+    var normalizedY: Double { get }
+}
+
+/// A place in the score to practice, independent of any recording. Coordinates work as in `Marker`.
+struct RehearsalMarker: Codable, Identifiable, Equatable, PositionedMarker {
+    let id: UUID
+    var label: String
+    var pageIndex: Int
+    var normalizedX: Double
+    var normalizedY: Double
+    var size: NormalizedSize
+    var notes: String?
+
+    init(id: UUID = UUID(), label: String, region: MarkerRegion, notes: String? = nil) {
+        self.id = id
+        self.label = label
+        self.pageIndex = region.pageIndex
+        self.normalizedX = min(max(region.normalizedX, 0), 1)
+        self.normalizedY = min(max(region.normalizedY, 0), 1)
+        self.size = region.size
+        self.notes = notes
+    }
+}
+
+struct Marker: Codable, Identifiable, Equatable, PositionedMarker {
     let id: UUID
     var label: String
     /// 0-indexed page number in the PDFDocument.

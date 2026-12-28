@@ -208,6 +208,95 @@ final class LibraryPersistenceTests: XCTestCase {
         XCTAssertEqual(reloaded.activeScore?.markers.first?.size, resized)
     }
 
+    func testLoadsScoreSavedBeforeRehearsalMarkers() throws {
+        let libraryDir = tempRoot.appendingPathComponent("library-pre-rehearsal", isDirectory: true)
+        let store = LibraryStore(libraryDirectory: libraryDir, debounceMilliseconds: 0)
+        let score = try XCTUnwrap(store.importPDF(at: try makeDummyPDF(named: "Old.pdf")))
+        store.addMarker(
+            label: "A",
+            pageIndex: 0,
+            normalizedX: 0.3,
+            normalizedY: 0.4,
+            sectionID: nil,
+            recordingID: nil,
+            timestamp: nil
+        )
+        store.flushPendingSaves()
+
+        let scoreURL = libraryDir.appendingPathComponent("scores/\(score.id.uuidString).json")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: scoreURL)) as? [String: Any])
+        XCTAssertNotNil(json.removeValue(forKey: "rehearsalMarkers"))
+        try JSONSerialization.data(withJSONObject: json).write(to: scoreURL)
+
+        let reloaded = LibraryStore(libraryDirectory: libraryDir, debounceMilliseconds: 0)
+        XCTAssertEqual(reloaded.activeScore?.id, score.id)
+        XCTAssertEqual(reloaded.activeScore?.markers.map(\.label), ["A"])
+        XCTAssertEqual(reloaded.activeScore?.rehearsalMarkers, [])
+    }
+
+    func testRehearsalMarkersAreSavedSeparatelyFromMarkers() throws {
+        let libraryDir = tempRoot.appendingPathComponent("library-rehearsal", isDirectory: true)
+        let store = LibraryStore(libraryDirectory: libraryDir, debounceMilliseconds: 0)
+        _ = try XCTUnwrap(store.importPDF(at: try makeDummyPDF(named: "Rehearsal.pdf")))
+        let size = NormalizedSize(width: 0.2, height: 0.05)
+        let lower = try XCTUnwrap(store.addRehearsalMarker(
+            label: " Tricky shift ",
+            region: MarkerRegion(pageIndex: 0, normalizedX: 0.3, normalizedY: 0.8, size: size),
+            notes: "Slowly"
+        ))
+        let upper = try XCTUnwrap(store.addRehearsalMarker(
+            label: "  ",
+            region: MarkerRegion(pageIndex: 0, normalizedX: 1.2, normalizedY: 0.1, size: size)
+        ))
+        XCTAssertEqual(lower.label, "Tricky shift")
+        XCTAssertEqual(upper.label, "Practice 2")
+        XCTAssertEqual(upper.normalizedX, 1)
+        store.flushPendingSaves()
+
+        let reloaded = LibraryStore(libraryDirectory: libraryDir, debounceMilliseconds: 0)
+        XCTAssertEqual(reloaded.activeScore?.sortedRehearsalMarkers, [upper, lower])
+        XCTAssertEqual(reloaded.activeScore?.markers, [])
+        XCTAssertEqual(reloaded.index.scores.first?.markerCount, 0)
+    }
+
+    func testRehearsalMarkerEditsCanBeUndoneAndRedone() throws {
+        let libraryDir = tempRoot.appendingPathComponent("library-rehearsal-undo", isDirectory: true)
+        let store = LibraryStore(libraryDirectory: libraryDir, debounceMilliseconds: 0)
+        _ = try XCTUnwrap(store.importPDF(at: try makeDummyPDF(named: "RehearsalUndo.pdf")))
+        let size = NormalizedSize(width: 0.2, height: 0.05)
+        let added = try XCTUnwrap(store.addRehearsalMarker(
+            label: "Run",
+            region: MarkerRegion(pageIndex: 0, normalizedX: 0.3, normalizedY: 0.4, size: size)
+        ))
+
+        store.updateRehearsalMarker(id: added.id, label: " ", notes: "Hands apart")
+        let edited = try XCTUnwrap(store.activeScore?.rehearsalMarkers.first)
+        XCTAssertEqual(edited.label, "Run")
+        XCTAssertEqual(edited.notes, "Hands apart")
+
+        let region = MarkerRegion(
+            pageIndex: 0,
+            normalizedX: 0.5,
+            normalizedY: 0.6,
+            size: NormalizedSize(width: 0.1, height: 0.1)
+        )
+        store.setRehearsalMarkerRegion(id: added.id, region: region, actionName: "Resize Rehearsal Marker")
+        let resized = RehearsalMarker(id: added.id, label: "Run", region: region, notes: "Hands apart")
+        XCTAssertEqual(store.activeScore?.rehearsalMarkers, [resized])
+
+        store.deleteRehearsalMarker(id: added.id)
+        XCTAssertEqual(store.activeScore?.rehearsalMarkers, [])
+
+        for expected in [[resized], [edited], [added], []] {
+            store.undo()
+            XCTAssertEqual(store.activeScore?.rehearsalMarkers, expected)
+        }
+        for expected in [[added], [edited], [resized], []] {
+            store.redo()
+            XCTAssertEqual(store.activeScore?.rehearsalMarkers, expected)
+        }
+    }
+
     func testCopyAndSwitchLibraryDirectoryAndMigrationBackup() throws {
         let dirA = tempRoot.appendingPathComponent("library-A", isDirectory: true)
         let dirB = tempRoot.appendingPathComponent("library-B", isDirectory: true)
