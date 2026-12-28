@@ -8,11 +8,11 @@ struct MarkerLabelView: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: MarkerAppearance.cornerRadius)
         Text(label)
-            .font(.caption.weight(.semibold))
+            .font(.body.weight(.semibold))
             .foregroundStyle(.primary)
             .lineLimit(1)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
             .background(shape.fill(Color(nsColor: appearance.fillColor)))
             .overlay(
                 shape.strokeBorder(

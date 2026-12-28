@@ -154,10 +154,10 @@ struct SidebarView: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
-                    .font(.caption)
+                    .font(.subheadline)
                 TextField("Search markers…", text: $markerSearchText)
                     .textFieldStyle(.plain)
-                    .font(.callout)
+                    .font(.body)
                     .focused($isMarkerSearchFocused)
                     .onSubmit(leaveMarkerSearch)
                     .onExitCommand(perform: leaveMarkerSearch)
@@ -188,7 +188,7 @@ struct SidebarView: View {
                             .font(.callout.weight(.medium))
                             .foregroundStyle(.secondary)
                         Text("Option-click anywhere on the PDF (or press A to toggle Add Marker mode) to place a marker.")
-                            .font(.caption)
+                            .font(.subheadline)
                             .foregroundStyle(.tertiary)
                             .multilineTextAlignment(.center)
                     }
@@ -220,7 +220,7 @@ struct SidebarView: View {
                     Spacer()
 
                     Text("\(score.markers.count) marker\(score.markers.count == 1 ? "" : "s")")
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 12)
@@ -357,16 +357,16 @@ struct SidebarView: View {
         Button(action: onToggle) {
             HStack(spacing: 5) {
                 Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                    .font(.caption2.weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .frame(width: 12)
                 Text(title)
-                    .font(.caption.weight(.semibold))
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer()
                 Text("\(count)")
-                    .font(.caption2.monospacedDigit())
+                    .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.tertiary)
             }
             .padding(.horizontal, 6)
@@ -399,14 +399,16 @@ struct SidebarView: View {
             )
 
             Text("p.\(marker.pageIndex + 1)")
-                .font(.caption2.monospacedDigit())
+                .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.secondary)
+                .fixedSize()
 
             Spacer(minLength: 4)
 
             if let trackBadge {
                 Text(trackBadge)
-                    .font(.caption2.monospacedDigit().weight(.medium))
+                    .font(.subheadline.monospacedDigit().weight(.medium))
+                    .fixedSize()
                     .padding(.horizontal, 4)
                     .padding(.vertical, 1)
                     .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 3))
@@ -415,12 +417,14 @@ struct SidebarView: View {
 
             if let ts = timestamp {
                 Text(TimeFormatting.format(ts.timeSeconds))
-                    .font(.caption.monospacedDigit())
+                    .font(.callout.monospacedDigit())
+                    .fixedSize()
                     .foregroundStyle(isActive ? Color.accentColor : .secondary)
             } else {
                 Text("Unmapped")
-                    .font(.caption2)
+                    .font(.subheadline)
                     .italic()
+                    .fixedSize()
                     .foregroundStyle(.tertiary)
             }
         }
@@ -468,10 +472,10 @@ struct SidebarView: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
-                    .font(.caption)
+                    .font(.subheadline)
                 TextField("Search library…", text: $librarySearchText)
                     .textFieldStyle(.plain)
-                    .font(.callout)
+                    .font(.body)
                 if !librarySearchText.isEmpty {
                     Button {
                         librarySearchText = ""
@@ -540,7 +544,7 @@ struct SidebarView: View {
                 .controlSize(.small)
                 Spacer()
                 Text("\(libraryStore.index.scores.count) score\(libraryStore.index.scores.count == 1 ? "" : "s")")
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 12)
@@ -558,19 +562,19 @@ struct SidebarView: View {
                         .frame(width: 6, height: 6)
                 }
                 Text(summary.title)
-                    .font(.callout.weight(isActive ? .semibold : .regular))
+                    .font(.body.weight(isActive ? .semibold : .regular))
                     .lineLimit(1)
             }
 
             if let composer = summary.composer, !composer.isEmpty {
                 Text(composer)
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
 
             Text("\(summary.recordingCount) rec • \(summary.markerCount) markers")
-                .font(.caption2)
+                .font(.subheadline)
                 .foregroundStyle(.tertiary)
         }
         .padding(.vertical, 3)
